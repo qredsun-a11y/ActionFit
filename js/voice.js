@@ -130,7 +130,8 @@
     nextAction(action, remaining) {
       const zh = ACTION_ZH[action] || action;
       if (remaining != null && remaining < 5) {
-        this.speak(`${zh}，最后${remaining}秒`, { rate: 1.0 });
+        // 高优先级：打断遗留播报，保证这句唯一且准时
+        this.speak(`${zh}，最后${remaining}秒`, { rate: 1.0, priority: 'high' });
       } else {
         this.speak(`好，下一段：${zh}`, { rate: 1.0 });
       }
@@ -183,6 +184,8 @@
 
     /** 热身 / 开始提示 */
     ready(levelName) {
+      // 重玩/换关时清空上一局遗留队列，避免旧语音延后播出造成「同一句连播」
+      this.cancel();
       this.speak(`准备好，进入 ${levelName || '关卡'}`, { rate: 1.0, pitch: 1.05 });
     },
   };

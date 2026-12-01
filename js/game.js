@@ -107,7 +107,9 @@
       if (!this.level) return;
       this.state = STATE.COUNTDOWN;
       this.countdownRemain = 3;
-      this.countdownPhase = 3;
+      // 设为 4 而非 3：首帧算出的 phase=3 与它不同，才会播报「3」；
+      // 若同为 3，第一声「3」会被吞掉。
+      this.countdownPhase = 4;
       this._lastTick = performance.now();
       cancelAnimationFrame(this._rafId);
       this._rafId = requestAnimationFrame(this._tick);
@@ -161,7 +163,9 @@
 
     /** 主循环 */
     _tick(now) {
-      const dt = (now - this._lastTick) / 1000;
+      // rAF 的 now 是帧开始时刻，可能早于 start() 里记录的 performance.now()，
+      // 负 dt 会让倒计时倒退、多播一个「4」。钳到非负。
+      const dt = Math.max(0, (now - this._lastTick) / 1000);
       this._lastTick = now;
 
       if (this.state === STATE.COUNTDOWN) {
