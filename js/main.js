@@ -121,7 +121,7 @@
         };
       });
 
-      // 关卡地图：canvas 点击/touch + window resize 重绘
+      // 关卡地图：canvas 点击/touch/hover + window resize 重绘
       const mapCanvas = document.getElementById('map-canvas');
       mapCanvas.addEventListener('click', (e) => self._onMapClick(e));
       mapCanvas.addEventListener('touchend', (e) => {
@@ -130,6 +130,12 @@
         const t = e.changedTouches[0];
         self._onMapClick({ clientX: t.clientX, clientY: t.clientY });
       }, { passive: false });
+      mapCanvas.addEventListener('mousemove', (e) => self._onMapHover(e));
+      mapCanvas.addEventListener('mouseleave', () => {
+        const tip = document.getElementById('map-tooltip');
+        if (tip) tip.classList.add('hidden');
+        mapCanvas.style.cursor = 'crosshair';
+      });
       window.addEventListener('resize', () => {
         if (self.currentScreen === 'map') self._renderMap();
       });
@@ -253,9 +259,76 @@
           this._renderMap();
         });
       });
-      const firstUnlocked = Levels.list.find(l => Levels.isUnlocked(l.id));
-      document.getElementById('map-season-indicator').textContent =
-        firstUnlocked ? `🌱 正在解锁：${firstUnlocked.emoji} ${firstUnlocked.name}（${firstUnlocked.seasonLabel}·${firstUnlocked.season}季）` : '';
+      this._renderMapAction();
+    },
+
+    /** 当前该挑战的关卡：第一个「已解锁且未通关」的关卡；全通关时回退到首关供重玩 */
+    _currentLevel() {
+      return Levels.all.find(lv =>
+        Levels.isUnlocked(lv.id) && !Storage.levelBest(lv.id)
+      ) || Levels.all[0] || null;
+    },
+
+    /** 渲染地图页底部主卡片 —— 用户一眼知道「下一步玩什么、点哪里开始」 */
+    _renderMapAction() {
+      const lv = this._currentLevel();
+      this._currentLevelId = lv ? lv.id : null;
+      const cleared = Levels.all.filter(l => Storage.levelBest(l.id)).length;
+      const label = document.querySelector('#map-action .ma-label');
+
+      document.getElementById('map-progress').textContent = `已点亮 ${cleared}/${Levels.all.length}`;
+      if (!lv) {
+        label.textContent = '🏆 挑战完成';
+        document.getElementById('ma-emoji').textContent = '🏆';
+        document.getElementById('ma-name').textContent = '全部关卡已通关';
+        document.getElementById('ma-meta').textContent = '点击地图上的圆点可重玩刷分';
+        this._renderLevelChips();
+        return;
+      }
+      label.textContent = '🎯 当前关卡';
+      document.getElementById('ma-emoji').textContent = lv.emoji;
+      document.getElementById('ma-name').textContent = lv.fullName;
+      document.getElementById('ma-meta').textContent =
+        `${lv.seasonLabel} · ${this._difficultyLabel(lv.difficulty)} · ${lv.totalDuration}秒 · ${lv.sequence.length}段动作`;
+
+      const btn = document.getElementById('ma-start');
+      btn.textContent = `开始闯关 · ${lv.name} →`;
+      btn.onclick = () => this.showGame(lv.id);
+      this._renderLevelChips();
+    },
+
+    /** 关卡快捷列表：地图点位密集时仍可一键进入任意已解锁站点 */
+    _renderLevelChips() {
+      const box = document.getElementById('map-levels');
+      if (!box) return;
+      const current = this._currentLevel();
+      box.innerHTML = '';
+
+      Levels.all.forEach((lv, i) => {
+        const done = Storage.levelBest(lv.id) != null;
+        const unlocked = Levels.isUnlocked(lv.id);
+        const isCurrent = !!current && lv.id === current.id;
+        const state = isCurrent ? '当前' : done ? '已通关' : unlocked ? '可挑战' : '未解锁';
+
+        const btn = document.createElement('button');
+        btn.className = 'map-level-chip ' +
+          (isCurrent ? 'st-current' : done ? 'st-done' : unlocked ? 'st-open' : 'st-locked');
+        btn.title = `${lv.fullName} · ${lv.seasonLabel} · ${this._difficultyLabel(lv.difficulty)} · ${lv.totalDuration}秒`;
+        btn.innerHTML =
+          `<span class="chip-top">第${i + 1}站 · ${state}</span>` +
+          `<span class="chip-emoji">${unlocked ? lv.emoji : '🔒'}</span>` +
+          `<span class="chip-name"></span>`;
+        btn.querySelector('.chip-name').textContent = lv.name;
+        btn.onclick = () => {
+          if (!Levels.isUnlocked(lv.id)) {
+            const prev = Levels.get(lv.unlockPrev);
+            alert(`🔒 【${lv.name}】还没有解锁\n先通关【${prev ? prev.name : '前一关'}】，就能来这一站啦！`);
+            return;
+          }
+          this.showGame(lv.id);
+        };
+        box.appendChild(btn);
+      });
     },
     async _renderMap() {
       const canvas = document.getElementById('map-canvas');
@@ -315,79 +388,170 @@
       }
 
       // 关卡点（用同一个 project 定位，保证和地图对齐）
+      const currentLv = this._currentLevel();
+      const HIT_R = 18;
+
       Levels.all.forEach(lv => {
         const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
         const done = Storage.levelBest(lv.id) != null;
         const unlocked = Levels.isUnlocked(lv.id);
+        const isCurrent = !!currentLv && lv.id === currentLv.id;
 
         ctx.save();
+        // 可点击命中区（虚线描边）—— 让「这里能点」变得可见
+        if (unlocked) {
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, HIT_R, 0, Math.PI * 2);
+          ctx.strokeStyle = isCurrent ? 'rgba(251,146,60,0.65)' : 'rgba(74,222,128,0.30)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // 当前关卡：双层光圈，从其他点中跳出来
+        if (isCurrent) {
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 15, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(251,146,60,0.55)'; ctx.lineWidth = 3; ctx.stroke();
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 20, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(251,146,60,0.25)'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+
         if (done) {
-          // ✅ 已通关：金色 + ⭐
-          ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 20;
+          // ✅ 已通关：金色 ⭐（可重玩）
+          ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 18;
           ctx.beginPath(); ctx.arc(pos.x, pos.y, 11, 0, Math.PI*2); ctx.fill();
           ctx.shadowBlur = 0;
           ctx.fillStyle = '#fff';
           ctx.beginPath(); ctx.arc(pos.x, pos.y, 8, 0, Math.PI*2); ctx.fill();
-          ctx.fillStyle = '#fbbf24';
+          ctx.fillStyle = '#b45309';
           ctx.font = 'bold 10px system-ui';
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText('⭐', pos.x, pos.y + 1);
+        } else if (isCurrent) {
+          // 🎯 当前关卡：橙色大点 + ▶
+          ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 22;
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 12, 0, Math.PI*2); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 9, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = '#c2410c';
+          ctx.font = 'bold 11px system-ui';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('▶', pos.x, pos.y + 1);
         } else if (unlocked) {
-          // 🔓 可解锁：橙色
-          ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 18;
+          // 🔓 可挑战：橙色
+          ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 16;
           ctx.beginPath(); ctx.arc(pos.x, pos.y, 10, 0, Math.PI*2); ctx.fill();
           ctx.shadowBlur = 0;
           ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(lv.emoji, pos.x, pos.y + 1);
         } else {
-          // 🔒 未解锁：灰色
-          ctx.fillStyle = 'rgba(100,110,140,0.45)';
-          ctx.beginPath(); ctx.arc(pos.x, pos.y, 8, 0, Math.PI*2); ctx.fill();
-          ctx.fillStyle = 'rgba(200,210,230,0.4)'; ctx.font = '11px system-ui';
+          // 🔒 未解锁：灰色锁
+          ctx.fillStyle = 'rgba(100,110,140,0.5)';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 9, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = 'rgba(220,226,240,0.65)'; ctx.font = '11px system-ui';
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(lv.emoji, pos.x, pos.y + 1);
+          ctx.fillText('🔒', pos.x, pos.y + 1);
         }
-        // 标签
-        ctx.fillStyle = unlocked ? '#f5f5fa' : 'rgba(160,168,192,0.5)';
-        ctx.font = '12px system-ui';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-        ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3;
-        ctx.fillText(lv.name, pos.x, pos.y + 26);
-        ctx.font = '10px system-ui';
-        ctx.fillStyle = unlocked ? '#a0a8c0' : 'rgba(120,128,150,0.5)';
-        ctx.fillText(`[${lv.seasonLabel}] ${this._difficultyLabel(lv.difficulty)}`, pos.x, pos.y + 40);
         ctx.restore();
+      });
+
+      // 标签只画简称（完整信息放在下方卡片与快捷列表），并做碰撞避让
+      const placed = [];
+      Levels.all.forEach(lv => {
+        const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
+        const unlocked = Levels.isUnlocked(lv.id);
+        const isCurrent = !!currentLv && lv.id === currentLv.id;
+
+        ctx.font = 'bold 12px system-ui';
+        const boxW = ctx.measureText(lv.name).width + 10;
+        const boxH = 20;
+        const candidates = [pos.y + 26, pos.y - 20, pos.y + 44, pos.y - 38, pos.y + 62, pos.y - 56];
+        let ly = candidates[0];
+        for (const cy of candidates) {
+          const box = { x: pos.x - boxW / 2, y: cy - 13, w: boxW, h: boxH };
+          const overlap = placed.some(p =>
+            !(box.x + box.w < p.x || box.x > p.x + p.w || box.y + box.h < p.y || box.y > p.y + p.h)
+          );
+          if (!overlap) { placed.push(box); ly = cy; break; }
+        }
+
+        // 标签移位时用引导线连回圆点
+        if (Math.abs(ly - candidates[0]) > 1) {
+          ctx.beginPath();
+          ctx.moveTo(pos.x, pos.y + (ly < pos.y ? -12 : 12));
+          ctx.lineTo(pos.x, ly + (ly < pos.y ? 5 : -13));
+          ctx.strokeStyle = unlocked ? 'rgba(245,245,250,0.35)' : 'rgba(160,168,192,0.22)';
+          ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.shadowColor = 'rgba(0,0,0,0.95)'; ctx.shadowBlur = 4;
+        ctx.font = 'bold 12px system-ui';
+        ctx.fillStyle = isCurrent ? '#ffd0a8' : unlocked ? '#f5f5fa' : 'rgba(160,168,192,0.55)';
+        ctx.fillText(lv.name, pos.x, ly);
+        ctx.shadowBlur = 0;
       });
     },
     _difficultyLabel(d) {
-      return d === 'easy' ? '易' : d === 'normal' ? '中' : '难';
+      return d === 'easy' ? '入门' : d === 'normal' ? '进阶' : '挑战';
     },
 
-    _onMapClick(e) {
+    /** 屏幕坐标 → 关卡命中（点击与 hover 共用同一套坐标换算，保证所见即所点） */
+    _hitLevelAt(clientX, clientY) {
       const canvas = document.getElementById('map-canvas');
       const rect = canvas.getBoundingClientRect();
       const scaleX = canvas.width / rect.width;
       const scaleY = canvas.height / rect.height;
-      const x = (e.clientX - rect.left) * scaleX;
-      const y = (e.clientY - rect.top) * scaleY;
-
+      const x = (clientX - rect.left) * scaleX;
+      const y = (clientY - rect.top) * scaleY;
       const project = this._mapProject;
-      if (!project) return;
+      if (!project) return null;
 
       for (const lv of Levels.all) {
         const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
         const dx = x - pos.x, dy = y - pos.y;
-        // 点击半径：marker 半径 10~11 + 容忍 8px
-        if (dx*dx + dy*dy < 18*18) {
-          if (!Levels.isUnlocked(lv.id)) {
-            alert(`🔒 【${lv.name}】尚未解锁！\n请先通关前一关再挑战下一站。`);
-            return;
-          }
-          this.showGame(lv.id);
-          return;
+        // 命中半径 18px：与绘制的虚线热区一致，手指点击也够用
+        if (dx * dx + dy * dy < 18 * 18) {
+          return { lv, x: clientX - rect.left, y: clientY - rect.top };
         }
       }
+      return null;
+    },
+
+    /** hover 提示：把「能不能点、点了会怎样」提前告诉用户 */
+    _onMapHover(e) {
+      const canvas = document.getElementById('map-canvas');
+      const tip = document.getElementById('map-tooltip');
+      const hit = this._hitLevelAt(e.clientX, e.clientY);
+      if (!hit || !tip) {
+        if (tip) tip.classList.add('hidden');
+        canvas.style.cursor = 'crosshair';
+        return;
+      }
+      const done = Storage.levelBest(hit.lv.id) != null;
+      const unlocked = Levels.isUnlocked(hit.lv.id);
+      const status = !unlocked ? '未解锁 · 先通关上一站'
+        : done ? '已通关 · 点击重玩刷分'
+        : '可挑战 · 点击进入';
+      canvas.style.cursor = unlocked ? 'pointer' : 'not-allowed';
+      tip.textContent = `${hit.lv.emoji} ${hit.lv.fullName} · ${status}`;
+      tip.style.left = hit.x + 'px';
+      tip.style.top = (hit.y - 14) + 'px';
+      tip.classList.remove('hidden');
+    },
+
+    _onMapClick(e) {
+      const hit = this._hitLevelAt(e.clientX, e.clientY);
+      if (!hit) return;
+      const lv = hit.lv;
+      if (!Levels.isUnlocked(lv.id)) {
+        const prev = Levels.get(lv.unlockPrev);
+        alert(`🔒 【${lv.name}】还没有解锁\n先通关【${prev ? prev.name : '前一关'}】，就能来这一站啦！`);
+        return;
+      }
+      this.showGame(lv.id);
     },
 
     // =========================================================
@@ -414,8 +578,8 @@
       const card = document.getElementById('mission-card');
       document.getElementById('mc-emoji').textContent = lv.emoji;
       document.getElementById('mc-name').textContent = lv.name;
-      const diffLabel = lv.difficulty === 'hard' ? '困难' : lv.difficulty === 'normal' ? '中等' : '简单';
-      document.getElementById('mc-meta').textContent = `${lv.seasonLabel}季 · ${diffLabel} · 共 ${lv.totalDuration}秒`;
+      document.getElementById('mc-meta').textContent =
+        `${lv.seasonLabel}季 · ${this._difficultyLabel(lv.difficulty)} · 共 ${lv.totalDuration}秒`;
 
       // timeline
       const timeline = document.getElementById('mc-timeline');

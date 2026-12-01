@@ -71,15 +71,42 @@
     <div class="header-bar">
       <button class="btn-back" data-back="home">← 返回首页</button>
       <h2>🗺️ 神州闯关地图</h2>
-      <div class="map-season-indicator" id="map-season-indicator"></div>
+      <div class="map-progress" id="map-progress">已点亮 0/10</div>
     </div>
+
+    <!-- 操作引导：明确告诉用户「点哪里、怎么开始」 -->
+    <div class="map-guide">
+      <span class="map-guide-icon">👆</span>
+      <span>点击地图上<b>发光的圆点</b>，或下方卡片开始闯关</span>
+    </div>
+
     <div class="map-wrap">
       <canvas id="map-canvas"></canvas>
       <div class="map-legend">
-        <span class="legend-dot legend-locked"></span>未解锁
-        <span class="legend-dot legend-current"></span>当前关卡
-        <span class="legend-dot legend-done"></span>已通关
+        <span><i class="legend-dot legend-current"></i>当前关卡</span>
+        <span><i class="legend-dot legend-done"></i>已通关</span>
+        <span><i class="legend-dot legend-locked"></i>未解锁</span>
       </div>
+      <div class="map-tooltip hidden" id="map-tooltip"></div>
+    </div>
+
+    <!-- 关卡快捷列表：不依赖在地图上找小圆点 -->
+    <div class="map-levels-wrap">
+      <div class="map-levels-title">📍 全部站点 <span>· 点击站点卡片直接进入</span></div>
+      <div class="map-levels" id="map-levels"></div>
+    </div>
+
+    <!-- 当前关卡主卡片：最强行动入口 -->
+    <div class="map-action" id="map-action">
+      <div class="ma-info">
+        <div class="ma-emoji" id="ma-emoji">🌴</div>
+        <div class="ma-text">
+          <div class="ma-label">🎯 当前关卡</div>
+          <div class="ma-name" id="ma-name">海南椰林·仲夏</div>
+          <div class="ma-meta" id="ma-meta">仲夏 · 入门 · 65秒</div>
+        </div>
+      </div>
+      <button class="ma-start" id="ma-start">开始闯关 →</button>
     </div>
   </section>
 
