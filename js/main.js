@@ -64,6 +64,8 @@
 
       // Game 结果回调
       this.game.onResult = (result) => this._onGameResult(result);
+      // Game 命中回调（娱乐化飘字）
+      this.game.onHit = (combo) => this._showHitPop(combo);
 
       // Game canvas
       const gameCanvas = document.getElementById('game-canvas');
@@ -827,9 +829,14 @@
       this.game.start();
 
       // HUD 初始
+      this._lastScore = 0;
       document.getElementById('hud-level').textContent = `${lv.emoji} ${lv.name}`;
       document.getElementById('hud-progress').textContent = '0%';
+      const fill = document.getElementById('hud-progress-fill');
+      if (fill) fill.style.width = '0%';
       document.getElementById('hud-score').textContent = '0';
+      const comboEl = document.getElementById('hud-combo');
+      if (comboEl) comboEl.classList.remove('show', 'hot');
       document.getElementById('action-indicator').textContent = '检测中…';
       this._lastSegIndex = -1;   // 保证第一段动作也弹出大字提示
 
@@ -863,17 +870,59 @@
       } else {
         goal.textContent = '闯关完成';
       }
-      document.getElementById('hud-progress').textContent = Math.round(g.getProgress() * 100) + '%';
-      document.getElementById('hud-score').textContent = g.score;
+      // 进度条 + 数字
+      const pct = Math.round(g.getProgress() * 100);
+      const progressEl = document.getElementById('hud-progress');
+      const fillEl = document.getElementById('hud-progress-fill');
+      if (progressEl) progressEl.textContent = pct + '%';
+      if (fillEl) fillEl.style.width = pct + '%';
 
-      // Task 列表：显示即将到来的 3 个 segment
-      const taskList = document.getElementById('task-list');
-      if (this.game.level && g.getState() !== MF.Game.STATE.IDLE) {
-        const segs = this.game.level.sequence.slice(Math.max(0, g.segmentIndex - 1), Math.max(0, g.segmentIndex - 1) + 4);
-        taskList.innerHTML = segs.map((s, i) =>
-          `<span style="margin-right:10px;opacity:${i === 1 ? 1 : 0.5}">${i === 1 ? '▶' : '·'} ${DUN[s.action]}×${s.duration}s</span>`
-        ).join('');
+      // 得分（变化时弹跳）
+      const scoreEl = document.getElementById('hud-score');
+      if (scoreEl) {
+        if (this._lastScore !== g.score) {
+          this._lastScore = g.score;
+          scoreEl.textContent = g.score;
+          scoreEl.classList.remove('bump');
+          void scoreEl.offsetWidth;
+          scoreEl.classList.add('bump');
+        }
       }
+
+      // 连击徽章
+      const comboEl = document.getElementById('hud-combo');
+      const comboNum = document.getElementById('hud-combo-num');
+      if (comboEl && comboNum) {
+        comboNum.textContent = g.combo;
+        comboEl.classList.toggle('show', g.combo >= 2);
+        comboEl.classList.toggle('hot', g.combo >= 5);
+      }
+
+      // 任务序列卡片：已完成 ✓ / 当前 ▶ / 待办
+      const taskList = document.getElementById('task-list');
+      if (taskList && this.game.level && g.getState() !== MF.Game.STATE.IDLE) {
+        const seq = this.game.level.sequence;
+        const from = Math.max(0, g.segmentIndex - 1);
+        const segs = seq.slice(from, from + 4);
+        taskList.innerHTML = segs.map((s, i) => {
+          const idx = from + i;
+          const cls = idx < g.segmentIndex ? 'done' : idx === g.segmentIndex ? 'current' : '';
+          const icon = idx < g.segmentIndex ? '✓' : idx === g.segmentIndex ? '▶' : '·';
+          return `<span class="task-chip ${cls}"><span class="tc-icon">${icon}</span>${DUN[s.action] || s.action} ×${s.duration}s</span>`;
+        }).join('');
+      }
+    },
+
+    /** 命中飘字反馈（combo 越高文案越夸张） */
+    _showHitPop(combo) {
+      const el = document.getElementById('hit-pop');
+      if (!el) return;
+      el.textContent = combo >= 6 ? `🔥 ${combo} 连击！完美！`
+        : combo >= 3 ? `⚡ ${combo} 连击 +${10 + (combo - 1) * 2}`
+        : '+10 命中！';
+      el.classList.remove('show');
+      void el.offsetWidth;
+      el.classList.add('show');
     },
 
     _showActionFlash(text) {

@@ -562,10 +562,44 @@ html, body {
   border-bottom: 1px solid rgba(255,255,255,0.08);
   z-index: 10;
 }
-.hud-left, .hud-right { display: flex; gap: 16px; align-items: center; }
-.hud-center { flex: 1; text-align: center; }
-.hud-item { font-size: 13px; color: var(--text-secondary); }
+.hud-left, .hud-right { display: flex; gap: 12px; align-items: center; }
+.hud-left { flex-direction: column; align-items: flex-start; gap: 4px; }
+.hud-center { flex: 1; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.hud-item { font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
 .hud-item b { color: var(--text-primary); font-weight: 600; }
+.hud-level { font-size: 13px; color: var(--accent); font-weight: 700; white-space: nowrap; }
+.hud-progress-wrap { display: flex; align-items: center; gap: 6px; }
+.hud-progress-track {
+  width: 88px; height: 7px; border-radius: 4px;
+  background: rgba(255,255,255,0.12); overflow: hidden;
+}
+.hud-progress-fill {
+  height: 100%; width: 0%; border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.25s ease;
+}
+.hud-progress-text { font-size: 11px; color: var(--text-secondary); min-width: 30px; }
+.hud-score { font-size: 17px; color: var(--highlight); display: inline-block; transition: transform 0.15s; }
+.hud-score.bump { animation: scoreBump 0.35s ease; }
+@keyframes scoreBump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45); color: #fde047; }
+  100% { transform: scale(1); }
+}
+.hud-combo {
+  display: none; align-items: center; gap: 3px;
+  font-size: 12px; color: #fbbf24;
+}
+.hud-combo.show { display: inline-flex; }
+.hud-combo b { font-size: 18px; font-weight: 800; color: #fb923c; }
+.hud-combo small { font-size: 10px; opacity: 0.8; }
+.hud-combo.hot b { color: #f87171; text-shadow: 0 0 12px rgba(248,113,113,0.8); }
+.hud-combo.pop { animation: comboPop 0.3s ease; }
+@keyframes comboPop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.3) rotate(-5deg); }
+  100% { transform: scale(1); }
+}
 
 .goal-bubble {
   display: inline-block;
@@ -635,12 +669,60 @@ html, body {
 
 .task-list {
   flex: 0 0 auto;
+  display: flex; gap: 8px;
   padding: 10px 20px;
   background: rgba(15,17,26,0.85);
   border-top: 1px solid rgba(255,255,255,0.08);
   font-size: 14px;
   color: var(--text-secondary);
   min-height: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.task-list::-webkit-scrollbar { display: none; }
+.task-chip {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 5px;
+  padding: 6px 12px; border-radius: 20px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.08);
+  font-size: 12px; color: var(--text-secondary);
+  white-space: nowrap;
+  transition: all 0.25s;
+}
+.task-chip .tc-icon { font-size: 14px; }
+.task-chip.done {
+  background: rgba(74,222,128,0.12);
+  border-color: rgba(74,222,128,0.3);
+  color: var(--accent);
+}
+.task-chip.current {
+  background: linear-gradient(135deg, rgba(251,146,60,0.25), rgba(251,191,36,0.15));
+  border-color: var(--highlight);
+  color: #ffd9b8; font-weight: 700;
+  box-shadow: 0 0 16px rgba(251,146,60,0.3);
+  transform: scale(1.04);
+}
+.task-chip.current .tc-icon { animation: tcPulse 1s ease-in-out infinite; }
+@keyframes tcPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+
+/* 命中飘字 */
+.hit-pop {
+  position: absolute;
+  left: 50%; top: 62%;
+  transform: translate(-50%, 0);
+  z-index: 22;
+  pointer-events: none;
+  font-size: 28px; font-weight: 800;
+  color: #fde047;
+  text-shadow: 0 2px 12px rgba(0,0,0,0.8), 0 0 20px rgba(253,224,71,0.8);
+  opacity: 0;
+}
+.hit-pop.show { animation: hitPop 0.8s ease forwards; }
+@keyframes hitPop {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.6); }
+  25% { opacity: 1; transform: translate(-50%, -10px) scale(1.2); }
+  100% { opacity: 0; transform: translate(-50%, -60px) scale(1); }
 }
 
 /* 换段大字提示：舞台中央弹出，1.4s 自动消失 */
@@ -808,7 +890,12 @@ html, body {
   .hud-item { font-size: 11px; }
   .goal-bubble { font-size: 15px; padding: 6px 14px; }
   .action-indicator { font-size: 13px; padding: 6px 14px; }
-  .task-list { font-size: 12px; padding: 6px 10px; }
+  .task-list { font-size: 12px; padding: 6px 10px; gap: 5px; }
+  .task-chip { padding: 5px 9px; font-size: 11px; }
+  .hud { padding: 8px 10px; }
+  .hud-progress-track { width: 60px; }
+  .hud-score { font-size: 15px; }
+  .hit-pop { font-size: 22px; }
   .action-flash { font-size: 26px; }
   /* 首页按钮更大（手指友好） */
   .btn-primary, .btn-secondary { font-size: 16px; padding: 16px 20px; min-height: 48px; }

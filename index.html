@@ -173,14 +173,18 @@
 
       <div class="hud">
         <div class="hud-left">
-          <span class="hud-item">关卡：<b id="hud-level">-</b></span>
-          <span class="hud-item">进度：<b id="hud-progress">0%</b></span>
+          <div class="hud-level" id="hud-level">-</div>
+          <div class="hud-progress-wrap">
+            <div class="hud-progress-track"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
+            <span class="hud-progress-text" id="hud-progress">0%</span>
+          </div>
         </div>
         <div class="hud-center">
           <div class="goal-bubble" id="goal-bubble">准备开始…</div>
+          <div class="hud-combo" id="hud-combo"><span>🔥</span><b id="hud-combo-num">0</b><small>连击</small></div>
         </div>
         <div class="hud-right">
-          <span class="hud-item">得分：<b id="hud-score">0</b></span>
+          <span class="hud-item">得分：<b class="hud-score" id="hud-score">0</b></span>
           <button class="btn-quit" id="btn-quit">退出</button>
         </div>
       </div>
@@ -201,6 +205,8 @@
       </div>
 
       <div class="task-list" id="task-list"></div>
+      <!-- 命中飘字反馈 -->
+      <div class="hit-pop" id="hit-pop"></div>
     </div>
   </section>
 

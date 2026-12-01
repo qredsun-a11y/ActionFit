@@ -140,6 +140,7 @@
         this._charPose = actionType;
         this._spawnHitParticles();
         if (MF.Avatar3D && MF.Avatar3D.isEnabled()) MF.Avatar3D.flashHit();
+        if (this.onHit) this.onHit(this.combo, this.score);
         if (MF.Voice) MF.Voice.hit(this.combo);
       } else {
         // 不匹配动作不语音播报（避免用户做错时被训斥）
@@ -349,10 +350,18 @@
       const h = this.canvas.height = this.canvas.clientHeight;
       this.ctx.clearRect(0, 0, w, h);
 
-      // 1. 关卡独特地貌场景（传 scrollX 让云朵/跑道移动）
+      // 1. 关卡独特地貌场景 —— 背景随玩家运动实时变换
+      // action 用「当前任务段的动作」：随任务推进自动切换，且与玩家应做动作同步；
+      // 识别命中时的瞬时反馈由 combo / inAir 承担。
       if (MF.Scenes && MF.Scenes.drawScene) {
+        const seg = this._currentSegment();
         MF.Scenes.drawScene(this.ctx, w, h, this.level, {
-          scrollX: this.scrollX, time: performance.now(),
+          scrollX: this.scrollX,
+          time: performance.now(),
+          action: this.state === STATE.PLAYING && seg ? seg.action : 'idle',
+          combo: this.combo,
+          inAir: this._inAir,
+          progress: this.getProgress(),
         });
       }
 

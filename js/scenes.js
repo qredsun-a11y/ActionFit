@@ -28,38 +28,136 @@
     return PALETTES[levelId] || PALETTES.hainan;
   }
 
-  /** 画完整横版场景 */
+  /** 画完整横版场景（背景随玩家运动变换）
+   *  opt: { scrollX, time, action, combo, inAir, progress, intensity }
+   *  变换维度：视差速度 / 地平线高度 / 暖色调偏移 / 风线 / 举臂光效
+   */
   function drawScene(ctx, w, h, level, opt) {
     opt = opt || {};
     const pal = _palette(level && level.id);
     const t = (opt.time || 0) * 0.001;
+    const action = opt.action || 'idle';
+    const combo = opt.combo || 0;
+    const inAir = !!opt.inAir;
+    const progress = opt.progress || 0;
 
-    // 1. 天空渐变
+    // 运动强度：跑/走快，跳/蹲特殊，举臂中等
+    const isRun = action === 'run';
+    const isWalk = action === 'walk';
+    const isJump = action === 'jump' || inAir;
+    const isSquat = action === 'squat';
+    const isRaise = /raise|armstretch/.test(action);
+    const speedMul = isRun ? 2.2 : isWalk ? 1.5 : isJump ? 1.8 : 1.0;
+    // 连击越高，暖色偏移越强（最高 0.18）
+    const heat = Math.min(0.18, Math.max(0, combo - 1) * 0.03);
+    // 蹲下压低地平线，跳起抬升
+    const horizonShift = isSquat ? h * 0.06 : isJump ? -h * 0.05 : 0;
+
+    ctx.save();
+
+    // 1. 天空渐变（随关卡进度加深 + 连击暖色偏移）
     const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, pal.top);
-    sky.addColorStop(0.55, pal.mid);
-    sky.addColorStop(1, pal.bottom);
+    sky.addColorStop(0, _tint(pal.top, heat, progress));
+    sky.addColorStop(0.55, _tint(pal.mid, heat, progress));
+    sky.addColorStop(1, _tint(pal.bottom, heat * 0.5, progress));
     ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
 
-    // 2. 太阳/月亮
-    _sun(ctx, w * 0.78, h * 0.22, 55, pal.sun);
+    // 连击时边缘暖辉光
+    if (heat > 0.02) {
+      const glow = ctx.createRadialGradient(w/2, h*0.6, h*0.2, w/2, h*0.6, h*0.9);
+      glow.addColorStop(0, 'rgba(251,146,60,0)');
+      glow.addColorStop(1, `rgba(251,146,60,${heat})`);
+      ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
+    }
 
-    // 3. 远山（3 层视差）
+    // 2. 太阳/月亮（跳跃时上移）
+    _sun(ctx, w * 0.78, h * 0.22 + horizonShift * 0.3, 55 + (isRaise ? 8 : 0), pal.sun);
+
+    // 3. 远山（3 层视差，随速度倍率移动）
+    ctx.save();
+    ctx.translate(0, horizonShift);
     _mountains(ctx, w, h, pal.mountain);
+    ctx.restore();
 
-    // 4. 云朵（飘移）
-    const cloudOffset = (opt.scrollX || 0) * 0.1;
+    // 4. 云朵（速度随运动强度变化）
+    const cloudOffset = (opt.scrollX || 0) * 0.1 * speedMul;
     for (let i = 0; i < 5; i++) {
       const cx = ((i * 280 - cloudOffset) % (w + 300) + w + 300) % (w + 300) - 150;
-      const cy = h * 0.1 + ((i * 37) % (h * 0.2));
+      const cy = h * 0.1 + ((i * 37) % (h * 0.2)) + horizonShift * 0.5;
       _cloud(ctx, cx, cy, 35 + (i % 3) * 10);
     }
 
-    // 5. 跑道（透视梯形）
-    _runway(ctx, w, h, level);
+    // 5. 速度线（跑/跳时从远处射出，强化疾驰感）
+    if (isRun || isJump) _speedLines(ctx, w, h, t, isRun ? 14 : 8, speedMul);
 
-    // 6. 装饰（椰子树/灯塔/古镇屋檐/竹筏等，在跑道两侧）
-    _sideDecor(ctx, w, h, level, opt.scrollX || 0);
+    // 6. 举臂光效（伸展/举手时上浮光点）
+    if (isRaise) _raiseSparkles(ctx, w, h, t);
+
+    // 7. 跑道（透视梯形，随地平线偏移）
+    ctx.save();
+    ctx.translate(0, horizonShift);
+    _runway(ctx, w, h, level);
+    ctx.restore();
+
+    // 8. 装饰（视差速度随运动）
+    _sideDecor(ctx, w, h, level, (opt.scrollX || 0) * speedMul);
+
+    // 9. 蹲下暗角（压迫感）
+    if (isSquat) {
+      const vig = ctx.createRadialGradient(w/2, h/2, h*0.25, w/2, h/2, h*0.8);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(0,0,0,0.28)');
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, w, h);
+    }
+
+    ctx.restore();
+  }
+
+  /** 色调微调：heat=暖色偏移, progress=随关卡进度轻微加深 */
+  function _tint(hex, heat, progress) {
+    const h = String(hex).replace('#', '');
+    if (h.length < 6) return hex;
+    let r = parseInt(h.substring(0,2), 16);
+    let g = parseInt(h.substring(2,4), 16);
+    let b = parseInt(h.substring(4,6), 16);
+    // 连击偏暖：加红减蓝
+    r = Math.min(255, Math.round(r + heat * 180));
+    b = Math.max(0, Math.round(b - heat * 120));
+    // 进度加深
+    const k = 1 - progress * 0.12;
+    r = Math.round(r * k); g = Math.round(g * k); b = Math.round(b * k);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  /** 速度线：从中心向外的短射线 */
+  function _speedLines(ctx, w, h, t, count, mul) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1.5;
+    const cx = w / 2, cy = h * 0.62;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + t * 0.2;
+      const r0 = 60 + ((t * 220 * mul + i * 47) % (w * 0.45));
+      const r1 = r0 + 24;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.55);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1 * 0.55);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** 举臂光效：上浮的暖色光点 */
+  function _raiseSparkles(ctx, w, h, t) {
+    ctx.save();
+    for (let i = 0; i < 12; i++) {
+      const x = (i * 137.5) % w;
+      const y = h * 0.85 - ((t * 90 + i * 53) % (h * 0.8));
+      const a = 0.25 + 0.25 * Math.sin(t * 3 + i);
+      ctx.fillStyle = `rgba(253,224,71,${a})`;
+      ctx.beginPath(); ctx.arc(x, y, 2.5 + (i % 3), 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
   }
 
   /** 太阳 */
