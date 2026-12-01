@@ -14,3 +14,6 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+
+# WorkBuddy 工作记忆与工具数据
+.workbuddy/
