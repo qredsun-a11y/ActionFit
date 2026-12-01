@@ -157,7 +157,7 @@ async function main() {
         const out = {};
         try {
           out.url = location.href;
-          out.currentScreen = window.App?.currentScreen;
+          out.currentScreen = window.MF?.App?.currentScreen;
           out.hasMF = !!window.MF;
           out.modules = {
             ChinaMap: !!window.MF?.ChinaMap,
@@ -166,10 +166,10 @@ async function main() {
             Game: !!window.MF?.Game,
             Voice: !!window.MF?.Voice,
             Pose: !!window.MF?.Pose,
-            App: !!window.App,
+            App: !!window.MF?.App,
           };
           // Pose 状态
-          const pose = window.App?.pose;
+          const pose = window.MF?.App?.pose;
           out.pose = pose ? {
             running: pose.running,
             hasVideo: !!pose.video,
@@ -179,7 +179,7 @@ async function main() {
             srcObject: !!(pose.video?.srcObject),
           } : 'no pose instance';
           // Game 状态
-          const g = window.App?.game;
+          const g = window.MF?.App?.game;
           out.game = g ? { state: g.state, levelId: g.level?.id, score: g.score } : 'no game';
           // 屏幕 DOM 状态
           out.screens = Array.from(document.querySelectorAll('.screen')).map(s => ({
