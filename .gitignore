@@ -1,0 +1,16 @@
+# 本地 HTTPS 证书与私钥（禁止入库）
+.certs/
+
+# 运行截图与临时产物
+.screenshots/
+.trae-html-share-packages/
+
+# 依赖与缓存
+node_modules/
+__pycache__/
+*.pyc
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db

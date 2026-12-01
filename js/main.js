@@ -1,0 +1,967 @@
+/**
+ * main.js —— 主应用：屏幕切换、事件绑定、地图渲染、日历
+ * -----------------------------------------------------------
+ * App 对象暴露给外部，所有交互入口统一收敛。
+ */
+(function (global) {
+  'use strict';
+
+  const MF = global.MF = global.MF || {};
+  const Storage = MF.Storage;
+  const Levels = MF.Levels;
+  const Pose = MF.Pose;
+  const ACTION_LABEL = Pose.ACTION_LABEL;
+  const { Game } = MF.Game;
+
+  // =========================================================
+  // 动作中文（UI 显示，与 pose.js/levels.js 保持一致）
+  // =========================================================
+  const DUN = {
+    run: '跑', jump: '跳', walk: '走', squat: '蹲',
+    armstretch: '伸展', leftrase: '左举', rightraise: '右举', bothraise: '双举',
+  };
+
+  // 完整动作名 + 图标（大字提示用）
+  const ACTION_FULL = {
+    run: '🏃 原地跑', jump: '⬆️ 跳跃', walk: '🚶 原地走', squat: '🪑 蹲下',
+    armstretch: '✋ 手臂水平伸展', leftrase: '☝️ 左臂上举',
+    rightraise: '☝️ 右臂上举', bothraise: '🙌 双臂上举',
+  };
+
+  // 关卡真实经纬度坐标（替代旧的 [0,1] 比例值）
+  // 直接从 MF.ChinaMap.LEVEL_GEO 取
+
+  // =========================================================
+  // App
+  // =========================================================
+  const App = {
+    currentScreen: 'home',
+    pose: null,        // MediaPipePoseAdapter 实例
+    game: null,        // Game 实例
+    _hudTimer: null,
+
+    init() {
+      // 初始化 Pose 和 Game
+      this.pose = new Pose.Pose();
+      this.game = new Game();
+
+      // Pose 回调
+      this.pose.setActionCallback((action, conf, dur) => {
+        // 同步给 Game
+        this.game.feedAction(action, conf, dur);
+        // 特殊动作直接触发跑酷物理
+        if (action === 'jump') this.game.triggerJump();
+        if (action === 'squat') this.game.triggerSquat();
+        // UI：动作指示器
+        const el = document.getElementById('action-indicator');
+        if (el) {
+          el.textContent = `${ACTION_LABEL[action] || action}${this.game.getCombo() > 1 ? ` ×${this.game.getCombo()}` : ''}`;
+        }
+      });
+      this.pose.setBaselineReady(() => {
+        // 校准完成后可显示提示
+      });
+
+      // Game 结果回调
+      this.game.onResult = (result) => this._onGameResult(result);
+
+      // Game canvas
+      const gameCanvas = document.getElementById('game-canvas');
+      this.game.loadLevel('hainan', gameCanvas); // 预加载但不启动
+
+      this._bindEvents();
+      this._renderHome();
+      this._renderThumbMap();
+
+      // 🔧 优化：预加载中国地图 GeoJSON（首页首次打开就开始加载，避免地图空白）
+      if (MF.ChinaMap && MF.ChinaMap.loadGeoJSON) {
+        MF.ChinaMap.loadGeoJSON().catch(() => {});
+      }
+
+      // 🔧 全局错误捕获（写入 console，便于排查运行时崩溃）
+      window.addEventListener('error', (e) => {
+        console.error('[Global Error]', e.message, e.filename, e.lineno);
+      });
+      window.addEventListener('unhandledrejection', (e) => {
+        console.error('[Unhandled Promise]', e.reason);
+      });
+
+      // 默认不启动 pose（省资源），进关卡时才启动
+    },
+
+    // ---------- 屏幕切换 ----------
+    switchScreen(name) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      const next = document.getElementById('screen-' + name);
+      if (next) next.classList.add('active');
+      this.currentScreen = name;
+      window.scrollTo(0, 0);
+    },
+
+    _bindEvents() {
+      const self = this;
+
+      // 首页主按钮 —— 全通关后切换为每日挑战
+      document.getElementById('btn-start').onclick = () => {
+        if (Levels.allLevelsCleared()) {
+          self._pickDailyDifficulty();
+        } else {
+          self.showMap();
+        }
+      };
+      document.getElementById('btn-calendar').onclick = () => self.showCalendar();
+
+      // 所有返回按钮
+      document.querySelectorAll('[data-back]').forEach(btn => {
+        btn.onclick = () => {
+          self._stopPoseIfRunning();
+          const target = btn.getAttribute('data-back');
+          if (target === 'home') self.showHome();
+          else if (target === 'map') self.showMap();
+        };
+      });
+
+      // 关卡地图：canvas 点击/touch + window resize 重绘
+      const mapCanvas = document.getElementById('map-canvas');
+      mapCanvas.addEventListener('click', (e) => self._onMapClick(e));
+      mapCanvas.addEventListener('touchend', (e) => {
+        // 阻止延迟，立即调用（iOS Safari click 有 300ms 延迟）
+        e.preventDefault();
+        const t = e.changedTouches[0];
+        self._onMapClick({ clientX: t.clientX, clientY: t.clientY });
+      }, { passive: false });
+      window.addEventListener('resize', () => {
+        if (self.currentScreen === 'map') self._renderMap();
+      });
+
+      // 游戏 HUD 退出
+      document.getElementById('btn-quit').onclick = () => self._quitGame();
+
+      // 结果页
+      document.getElementById('btn-retry').onclick = () => {
+        const lv = self.game.level;
+        if (lv) self.showGame(lv.id);
+      };
+      document.getElementById('btn-next').onclick = () => {
+        const lv = self.game.level;
+        if (lv) {
+          const nextId = Levels.nextId(lv.id);
+          if (nextId && Levels.isUnlocked(nextId)) self.showGame(nextId);
+          else self.showMap();
+        }
+      };
+      document.getElementById('btn-home').onclick = () => self.showMap();
+
+      // 日历
+      document.getElementById('cal-prev').onclick = () => self._shiftMonth(-1);
+      document.getElementById('cal-next').onclick = () => self._shiftMonth(+1);
+    },
+
+    // =========================================================
+    // 首页 Home
+    // =========================================================
+    showHome() {
+      this._stopPoseIfRunning();
+      this.switchScreen('home');
+      this._renderHome();
+      this._renderThumbMap();
+    },
+    _renderHome() {
+      const streak = Storage.streak();
+      const total = Storage.totalCleared(Levels.list);
+      const today = Storage.todayCount();
+      document.getElementById('stat-streak').textContent = streak;
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-today').textContent = today;
+
+      // 主按钮动态切换
+      const btnStart = document.getElementById('btn-start');
+      if (Levels.allLevelsCleared()) {
+        btnStart.textContent = '🎲 每日挑战（已通关神州）';
+      } else {
+        btnStart.textContent = '🗺️ 开始神州闯关';
+      }
+
+      // 首页缩略地图（真实 GeoJSON Canvas）
+      this._renderThumbMap();
+    },
+
+    _renderThumbMap() {
+      const canvas = document.getElementById('home-map-canvas');
+      if (!canvas) return;
+      // 等布局完成（从 display:none → active 后首次渲染）
+      requestAnimationFrame(() => {
+        const w = canvas.width = canvas.clientWidth || 260;
+        const h = canvas.height = Math.round(w * 0.75);
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+
+        const markerGeos = Levels.all.map(lv => lv.geoCoord);
+        const gj = MF.ChinaMap.getCached();
+
+        let project;
+        if (gj) {
+          const res = MF.ChinaMap.drawGeoJSON(ctx, gj, w, h, {
+            stroke: 'rgba(74,222,128,0.8)',
+            fill: 'rgba(74,222,128,0.18)',
+            lineWidth: 1.2,
+          }, markerGeos);
+          project = res.project;
+        } else {
+          // 异步加载后重画
+          MF.ChinaMap.loadGeoJSON().then(() => {
+            if (this.currentScreen === 'home') {
+              requestAnimationFrame(() => this._renderThumbMap());
+            }
+          });
+          const b = MF.ChinaMap.computeBoundsWithMarkers({ type: 'FeatureCollection', features: [] }, markerGeos);
+          project = MF.ChinaMap.makeProjector(b, w, h);
+        }
+
+        // 关卡点（缩略图上小一点）
+        Levels.all.forEach(lv => {
+          const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
+          const done = Storage.levelBest(lv.id) != null;
+          const unlocked = Levels.isUnlocked(lv.id);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, 4, 0, Math.PI*2);
+          if (done) {
+            ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 6;
+          } else if (unlocked) {
+            ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 4;
+          } else {
+            ctx.fillStyle = 'rgba(100,110,140,0.4)';
+          }
+          ctx.fill();
+          ctx.restore();
+        });
+      });
+    },
+
+    // =========================================================
+    // 关卡地图 Map
+    // =========================================================
+    showMap() {
+      this._stopPoseIfRunning();
+      this.switchScreen('map');
+      // 🔧 立即同步渲染一次（fallback 尺寸兜底，保证 _mapProject 总是被设置）
+      this._renderMap();
+      // 等浏览器 layout 完（从 display:none → flex 需要一帧）后用真实尺寸重绘
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          this._renderMap();
+        });
+      });
+      const firstUnlocked = Levels.list.find(l => Levels.isUnlocked(l.id));
+      document.getElementById('map-season-indicator').textContent =
+        firstUnlocked ? `🌱 正在解锁：${firstUnlocked.emoji} ${firstUnlocked.name}（${firstUnlocked.seasonLabel}·${firstUnlocked.season}季）` : '';
+    },
+    async _renderMap() {
+      const canvas = document.getElementById('map-canvas');
+      if (!canvas) return;
+      const w = canvas.width = canvas.clientWidth || 400;
+      const h = canvas.height = canvas.clientHeight || 500;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+
+      // 背景（海洋蓝渐变）
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#0c1e3a'); bg.addColorStop(1, '#050914');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+      // 关卡 marker 的真实经纬度集合（用于扩展 bounds 保证 marker 在图内）
+      const markerGeos = Levels.all.map(lv => lv.geoCoord);
+
+      // 画中国地图
+      let project, bounds;
+      const gj = MF.ChinaMap.getCached();
+      if (gj) {
+        const res = MF.ChinaMap.drawGeoJSON(ctx, gj, w, h, {
+          stroke: '#4ade80', fill: 'rgba(74,222,128,0.18)', lineWidth: 1.2,
+        }, markerGeos);
+        project = res.project;
+        bounds = res.bounds;
+      } else {
+        // 没加载完 — 异步加载后重画
+        MF.ChinaMap.loadGeoJSON().then(() => {
+          if (this.currentScreen === 'map') {
+            requestAnimationFrame(() => this._renderMap());
+          }
+        });
+        // 先用关卡 geo 和硬编码 bounds 临时算一个 project
+        bounds = { minLon: 72.5, maxLon: 137.5, minLat: 16, maxLat: 51 };
+        project = MF.ChinaMap.makeProjector(bounds, w, h);
+      }
+
+      // ⚠️ 把 project 存下来给点击检测用（保证绘制坐标和命中坐标完全一致）
+      this._mapProject = project;
+
+      // 经纬网格（用 project 算，保证和地图对齐）
+      ctx.strokeStyle = 'rgba(74,222,128,0.12)'; ctx.lineWidth = 1;
+      const stepLon = (bounds.maxLon - bounds.minLon) / 7;
+      const stepLat = (bounds.maxLat - bounds.minLat) / 7;
+      for (let i = 0; i <= 7; i++) {
+        const lon = bounds.minLon + stepLon * i;
+        const p1 = project(lon, bounds.minLat);
+        const p2 = project(lon, bounds.maxLat);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+      for (let i = 0; i <= 7; i++) {
+        const lat = bounds.minLat + stepLat * i;
+        const p1 = project(bounds.minLon, lat);
+        const p2 = project(bounds.maxLon, lat);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+
+      // 关卡点（用同一个 project 定位，保证和地图对齐）
+      Levels.all.forEach(lv => {
+        const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
+        const done = Storage.levelBest(lv.id) != null;
+        const unlocked = Levels.isUnlocked(lv.id);
+
+        ctx.save();
+        if (done) {
+          // ✅ 已通关：金色 + ⭐
+          ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 20;
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 11, 0, Math.PI*2); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 8, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = '#fbbf24';
+          ctx.font = 'bold 10px system-ui';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('⭐', pos.x, pos.y + 1);
+        } else if (unlocked) {
+          // 🔓 可解锁：橙色
+          ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 18;
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 10, 0, Math.PI*2); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(lv.emoji, pos.x, pos.y + 1);
+        } else {
+          // 🔒 未解锁：灰色
+          ctx.fillStyle = 'rgba(100,110,140,0.45)';
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 8, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = 'rgba(200,210,230,0.4)'; ctx.font = '11px system-ui';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(lv.emoji, pos.x, pos.y + 1);
+        }
+        // 标签
+        ctx.fillStyle = unlocked ? '#f5f5fa' : 'rgba(160,168,192,0.5)';
+        ctx.font = '12px system-ui';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 3;
+        ctx.fillText(lv.name, pos.x, pos.y + 26);
+        ctx.font = '10px system-ui';
+        ctx.fillStyle = unlocked ? '#a0a8c0' : 'rgba(120,128,150,0.5)';
+        ctx.fillText(`[${lv.seasonLabel}] ${this._difficultyLabel(lv.difficulty)}`, pos.x, pos.y + 40);
+        ctx.restore();
+      });
+    },
+    _difficultyLabel(d) {
+      return d === 'easy' ? '易' : d === 'normal' ? '中' : '难';
+    },
+
+    _onMapClick(e) {
+      const canvas = document.getElementById('map-canvas');
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const x = (e.clientX - rect.left) * scaleX;
+      const y = (e.clientY - rect.top) * scaleY;
+
+      const project = this._mapProject;
+      if (!project) return;
+
+      for (const lv of Levels.all) {
+        const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
+        const dx = x - pos.x, dy = y - pos.y;
+        // 点击半径：marker 半径 10~11 + 容忍 8px
+        if (dx*dx + dy*dy < 18*18) {
+          if (!Levels.isUnlocked(lv.id)) {
+            alert(`🔒 【${lv.name}】尚未解锁！\n请先通关前一关再挑战下一站。`);
+            return;
+          }
+          this.showGame(lv.id);
+          return;
+        }
+      }
+    },
+
+    // =========================================================
+    // 游戏中 Game
+    // =========================================================
+    async showGame(levelId) {
+      const lv = Levels.get(levelId);
+      if (!lv) return;
+      this._pendingLevelId = levelId;
+
+      // 设置屏幕 & 关卡背景色
+      const wrap = document.querySelector('.game-wrap');
+      wrap.setAttribute('data-level-bg', lv.bgColor);
+
+      // 先切到 game screen（让布局完成）
+      this.switchScreen('game');
+
+      // 显示任务卡 overlay
+      this._showMissionCard(lv);
+    },
+
+    /** 显示任务卡 */
+    _showMissionCard(lv) {
+      const card = document.getElementById('mission-card');
+      document.getElementById('mc-emoji').textContent = lv.emoji;
+      document.getElementById('mc-name').textContent = lv.name;
+      const diffLabel = lv.difficulty === 'hard' ? '困难' : lv.difficulty === 'normal' ? '中等' : '简单';
+      document.getElementById('mc-meta').textContent = `${lv.seasonLabel}季 · ${diffLabel} · 共 ${lv.totalDuration}秒`;
+
+      // timeline
+      const timeline = document.getElementById('mc-timeline');
+      const stepIcon = {
+        run: '🏃', jump: '⬆️', walk: '🚶', squat: '🪑',
+        armstretch: '✋', leftrase: '🖐️', rightraise: '✋', bothraise: '🙌',
+      };
+      const stepLabel = {
+        run: '原地跑', jump: '跳跃', walk: '原地走', squat: '蹲下',
+        armstretch: '手臂水平伸展', leftrase: '左臂上举', rightraise: '右臂上举', bothraise: '双臂同时上举',
+      };
+      timeline.innerHTML = lv.sequence.map((seg, i) => `
+        <div class="mc-step">
+          <div class="mc-step-num">${i+1}</div>
+          <div class="mc-step-icon">${stepIcon[seg.action] || '🎯'}</div>
+          <div class="mc-step-action">${stepLabel[seg.action] || seg.action}</div>
+          <div class="mc-step-time">${seg.duration}秒</div>
+        </div>
+      `).join('');
+
+      // 关卡描述（来自 data-level-bg 的地理特色）
+      const desc = {
+        hainan: '椰林碧海，感受夏天的活力！',
+        donghai: '浪涛灯塔，春天沿海岸线运动。',
+        jiangnan: '烟雨江南，轻松完成这些小目标。',
+        guilin: '峰林漓江，在秋色中舒展身体。',
+        huabei: '金色麦田，秋收时节用力动起来！',
+        xibei: '烈日沙漠，高强度挑战你的极限！',
+        neimenggu: '草原上尽情奔跑吧！',
+        qingzang: '高原训练，慢慢来别着急。',
+        changbai: '冰天雪地，全身动起来！',
+        sichuan: '天府之国，悠闲健身。',
+      };
+      document.getElementById('mc-desc').textContent = desc[lv.id] || '跟着动作提示完成这些运动吧！';
+
+      // 显示 + 绑定开始按钮（先解绑避免重复绑定）
+      card.classList.remove('hidden');
+      const btn = document.getElementById('mc-start-btn');
+      btn.onclick = null;           // 先清
+      btn.onclick = () => this._enterCalibrate();
+    },
+
+    /** 从任务卡进入骨架校准（共用 this.pose，摄像头只开一次） */
+    async _enterCalibrate() {
+      const mc = document.getElementById('mission-card');
+      const cc = document.getElementById('calibrate-card');
+      mc.classList.add('hidden');
+      cc.classList.remove('hidden');
+
+      let stableFrames = 0;
+      const NEED_STABLE = 12;
+      let calibrated = false;
+      let autoStartTimer = null;
+
+      // 启动摄像头（共用 this.pose，只开一次）—— 加 15s 超时保护，防止权限弹窗未响应时永久卡死
+      const pose = this.pose;
+      try {
+        if (!pose.running) {
+          const startPromise = pose.start();
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('启动超时')), 15000));
+          await Promise.race([startPromise, timeoutPromise]);
+        }
+      } catch (e) {
+        console.error('[Calibrate] pose.start 失败:', e);
+        const msg = e.message === '启动超时'
+          ? '启动超时！请检查手机屏幕上的摄像头权限弹窗是否点了"允许"'
+          : e.message;
+        alert('无法打开摄像头：' + msg);
+        cc.classList.add('hidden');
+        mc.classList.remove('hidden');
+        return;
+      }
+
+      // 把摄像头画面显示到 cal-video（镜像）
+      const calVideo = document.getElementById('cal-video');
+      if (pose.video) {
+        if (pose.video.srcObject) {
+          calVideo.srcObject = pose.video.srcObject;
+        } else {
+          calVideo.srcObject = pose.video;
+        }
+        calVideo.muted = true; calVideo.playsInline = true;
+        // 🔧 强制 play（iOS 上 video 进 DOM 后必须重 play）
+        const playPromise = calVideo.play();
+        if (playPromise && playPromise.catch) playPromise.catch(() => {});
+      }
+
+      // 骨架 canvas
+      const skCanvas = document.getElementById('cal-skeleton-canvas');
+      skCanvas.width = calVideo.clientWidth || 300;
+      skCanvas.height = calVideo.clientHeight || 400;
+      pose.setSkeletonCanvas(skCanvas);
+
+      // 骨架绘制循环
+      if (this._calSkeletonLoopId) cancelAnimationFrame(this._calSkeletonLoopId);
+      const calSkLoop = () => {
+        if (!document.getElementById('calibrate-card').classList.contains('hidden')) {
+          pose.drawSkeleton();
+        }
+        this._calSkeletonLoopId = requestAnimationFrame(calSkLoop);
+      };
+      calSkLoop();
+
+      const dot = document.getElementById('cal-dot');
+      const text = document.getElementById('cal-text');
+      const barBody = document.getElementById('cal-bar-body');
+      const barPos = document.getElementById('cal-bar-pos');
+      const calBtn = document.getElementById('cal-start-btn');
+      const calBtnText = document.getElementById('cal-btn-text');
+
+      pose.onPose = (landmarks, ts) => {
+        if (calibrated) return;
+        if (!landmarks || !landmarks[11]) return;
+        const visibleCount = landmarks.filter(p => (p.visibility || 0) > 0.3).length;
+        const bodyScore = visibleCount / landmarks.length;
+        const centerX = (landmarks[11].x + landmarks[12].x) / 2;
+        const centerY = (landmarks[11].y + landmarks[12].y) / 2;
+        const armSpan = Math.abs(landmarks[11].x - landmarks[12].x);
+        const bodyWidthOK = armSpan > 0.06 && armSpan < 0.28;
+        const centerOK = centerX > 0.3 && centerX < 0.7 && centerY > 0.25 && centerY < 0.7;
+        const posScore = (bodyWidthOK ? 0.6 : 0) + (centerOK ? 0.4 : 0);
+
+        barBody.style.width = (bodyScore * 100).toFixed(0) + '%';
+        barPos.style.width = (posScore * 100).toFixed(0) + '%';
+        const totalScore = (bodyScore + posScore) / 2;
+
+        if (totalScore > 0.7) {
+          stableFrames++;
+          dot.className = 'cal-status-dot good';
+          text.textContent = '✓ 骨架匹配成功！';
+          if (stableFrames >= NEED_STABLE) {
+            calBtn.disabled = false;
+            calBtn.classList.add('ready');
+            calBtnText.textContent = '✅ 匹配成功，即将开始…';
+            // 匹配成功后自动开始：短暂展示"匹配成功"，约 0.6s 后进入游戏
+            if (!calibrated && !autoStartTimer) {
+              autoStartTimer = setTimeout(() => goGame(), 600);
+            }
+          }
+        } else if (totalScore > 0.35) {
+          stableFrames = Math.max(0, stableFrames - 1);
+          // 若已排好自动开始但姿态变差，取消（避免误进游戏）
+          if (autoStartTimer && !calibrated) {
+            clearTimeout(autoStartTimer);
+            autoStartTimer = null;
+            calBtnText.textContent = '✓ 骨架匹配成功！';
+          }
+          dot.className = 'cal-status-dot ok';
+          text.textContent = visibleCount < 15 ? '⚠️ 站远一点，露出全身' : '⚠️ 站到画面中间';
+        } else {
+          stableFrames = 0;
+          if (autoStartTimer && !calibrated) {
+            clearTimeout(autoStartTimer);
+            autoStartTimer = null;
+            calBtnText.textContent = '✓ 骨架匹配成功！';
+          }
+          dot.className = 'cal-status-dot bad';
+          text.textContent = visibleCount < 8 ? '❌ 看不到人，检查光线/靠近' : '❌ 识别不到骨架';
+        }
+      };
+
+      // 开始闯关（不再 stop 摄像头，直接切到游戏）
+      const goGame = () => {
+        if (calibrated) return;
+        calibrated = true;
+        if (autoStartTimer) { clearTimeout(autoStartTimer); autoStartTimer = null; }
+        pose.onPose = null;
+        if (this._calSkeletonLoopId) { cancelAnimationFrame(this._calSkeletonLoopId); this._calSkeletonLoopId = null; }
+        cc.classList.add('hidden');
+        // 不清空 cal-video，让它保持流（游戏会用同一个 pose.video）
+        this._startLevel();
+      };
+      calBtn.onclick = goGame;
+      // 5 秒后如果还没校准成功，允许跳过（避免卡死）
+      setTimeout(() => {
+        if (!calibrated && calBtn.disabled) {
+          calBtn.disabled = false;
+          calBtn.classList.add('ready');
+          calBtnText.textContent = '⏭️ 跳过校准，直接开始';
+        }
+      }, 8000);
+    },
+
+    /** 用户点了"开始闯关" —— 摄像头已在校准时启动，这里只切画面 + 启动游戏 */
+    async _startLevel() {
+      const levelId = this._pendingLevelId;
+      if (!levelId) return;
+      const lv = Levels.get(levelId);
+      const card = document.getElementById('mission-card');
+      card.classList.add('hidden');
+
+      // Canvas 尺寸（用 fallback 防止 display:none → flex 时序问题导致 0）
+      const poseCanvas = document.getElementById('pose-canvas');
+      const gameCanvas = document.getElementById('game-canvas');
+      const pcw = poseCanvas.clientWidth; const pch = poseCanvas.clientHeight;
+      const gcw = gameCanvas.clientWidth; const gch = gameCanvas.clientHeight;
+      poseCanvas.width = pcw > 0 ? pcw : 400;
+      poseCanvas.height = pch > 0 ? pch : 600;
+      gameCanvas.width = gcw > 0 ? gcw : 400;
+      gameCanvas.height = gch > 0 ? gch : 600;
+
+      // Pose：校准时已启动，这里只切换 video 到页面 + skeleton canvas
+      const pose = this.pose;
+      try {
+        // 如果校准阶段没成功启动 pose（比如直接跳过），这里补启动
+        if (!pose.running) {
+          await pose.start();
+        }
+        // 把 pose.video 显示到页面上的 #video 位置
+        const poseVideo = pose.video;
+        if (poseVideo) {
+          const host = document.getElementById('video');
+          if (host && host.parentNode && host !== poseVideo) {
+            poseVideo.id = 'video';
+            poseVideo.playsInline = true;
+            poseVideo.muted = true;
+            host.replaceWith(poseVideo);
+          }
+          // 🔧 关键修复：video 进 DOM 后强制 play（iOS 必须）
+          poseVideo.style.display = '';
+          const p = poseVideo.play();
+          if (p && p.catch) p.catch(() => {});
+        }
+        pose.setSkeletonCanvas(poseCanvas);
+      } catch (e) {
+        console.error('[StartLevel] pose 失败:', e);
+        alert('无法打开摄像头：' + e.message);
+        this.showMap();
+        return;
+      }
+
+      // Game
+      this.game.loadLevel(levelId, gameCanvas);
+      if (MF.Voice) MF.Voice.ready(lv && lv.name);
+      this.game.start();
+
+      // HUD 初始
+      document.getElementById('hud-level').textContent = `${lv.emoji} ${lv.name}`;
+      document.getElementById('hud-progress').textContent = '0%';
+      document.getElementById('hud-score').textContent = '0';
+      document.getElementById('action-indicator').textContent = '检测中…';
+      this._lastSegIndex = -1;   // 保证第一段动作也弹出大字提示
+
+      // HUD 更新定时器（150ms 轮询）
+      if (this._hudTimer) clearInterval(this._hudTimer);
+      this._hudTimer = setInterval(() => this._updateHud(), 150);
+
+      // Pose 骨架绘制循环（切到游戏 canvas）
+      if (this._skeletonLoopId) cancelAnimationFrame(this._skeletonLoopId);
+      this._skeletonLoop();
+    },
+
+    _updateHud() {
+      const g = this.game;
+      if (g.getState() === MF.Game.STATE.RESULT) {
+        this._stopHudTimer();
+        return;
+      }
+      const seg = g.getCurrentSegment();
+      const goal = document.getElementById('goal-bubble');
+      if (seg) {
+        const remain = Math.max(0, Math.ceil(seg.duration - g.segmentElapsed));
+        goal.textContent = `${DUN[seg.action] || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
+        // 换段瞬间：舞台中央弹出大字动作提示
+        if (this._lastSegIndex !== seg.index) {
+          this._lastSegIndex = seg.index;
+          this._showActionFlash(`${ACTION_FULL[seg.action] || seg.action} ×${seg.duration}秒`);
+        }
+      } else if (g.getState() === MF.Game.STATE.COUNTDOWN) {
+        goal.textContent = '准备！';
+      } else {
+        goal.textContent = '闯关完成';
+      }
+      document.getElementById('hud-progress').textContent = Math.round(g.getProgress() * 100) + '%';
+      document.getElementById('hud-score').textContent = g.score;
+
+      // Task 列表：显示即将到来的 3 个 segment
+      const taskList = document.getElementById('task-list');
+      if (this.game.level && g.getState() !== MF.Game.STATE.IDLE) {
+        const segs = this.game.level.sequence.slice(Math.max(0, g.segmentIndex - 1), Math.max(0, g.segmentIndex - 1) + 4);
+        taskList.innerHTML = segs.map((s, i) =>
+          `<span style="margin-right:10px;opacity:${i === 1 ? 1 : 0.5}">${i === 1 ? '▶' : '·'} ${DUN[s.action]}×${s.duration}s</span>`
+        ).join('');
+      }
+    },
+
+    _showActionFlash(text) {
+      const el = document.getElementById('action-flash');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('show');
+      void el.offsetWidth;   // 强制 reflow，重启动画
+      el.classList.add('show');
+    },
+
+    _skeletonLoop() {
+      if (this.currentScreen !== 'game') return;
+      this.pose.drawSkeleton();
+      this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
+    },
+
+    _stopHudTimer() {
+      if (this._hudTimer) { clearInterval(this._hudTimer); this._hudTimer = null; }
+      if (this._skeletonLoopId) { cancelAnimationFrame(this._skeletonLoopId); this._skeletonLoopId = null; }
+    },
+
+    _stopPoseIfRunning() {
+      this._stopHudTimer();
+      if (this.pose) { try { this.pose.stop(); } catch (e) {} }
+      if (this.game) { this.game.stop(); }
+    },
+
+    _quitGame() {
+      if (!confirm('确认退出当前关卡？进度将不保存。')) return;
+      this._stopPoseIfRunning();
+      this.showMap();
+    },
+
+    // =========================================================
+    // 结果页
+    // =========================================================
+    _onGameResult(result) {
+      this._stopHudTimer();
+      // 保存打卡 + 最高分
+      Storage.addDailyLevel(Storage.dateKey(), result.level.id, result.score, result.stars);
+      Storage.setLevelBest(result.level.id, result.score, result.stars);
+
+      const lv = result.level;
+      // 地理知识卡背景
+      const geoCard = document.getElementById('result-geo-card');
+      geoCard.style.background = `linear-gradient(135deg, ${lv.bgColor}dd, ${lv.bgColor}66)`;
+      document.getElementById('result-emoji').textContent = lv.emoji;
+      document.getElementById('result-geo-name').textContent = `${lv.name} · ${lv.seasonLabel}`;
+      document.getElementById('result-geo-blurb').textContent = lv.geoBlurb;
+
+      document.getElementById('result-title').textContent =
+        result.stars >= 2 ? '🎉 闯关成功！' : result.stars >= 1 ? '👍 完成挑战！' : '💪 继续加油！';
+      document.getElementById('result-score').textContent = result.score;
+      document.getElementById('result-stars').textContent =
+        '★'.repeat(result.stars) + '☆'.repeat(3 - result.stars);
+      document.getElementById('result-stats').innerHTML =
+        `有效动作：${result.hitCount}/${result.totalSegs} 段 · ` +
+        `完成率：${Math.round(result.rate * 100)}% · ` +
+        `用时：${Math.round(result.duration)}s`;
+
+      // 下一关按钮
+      const nextId = Levels.nextId(lv.id);
+      const nextBtn = document.getElementById('btn-next');
+      if (nextId) {
+        nextBtn.style.display = '';
+        const nextLv = Levels.get(nextId);
+        if (Levels.isUnlocked(nextId)) {
+          nextBtn.textContent = `➡️ 前往 ${nextLv.emoji} ${nextLv.name}`;
+        } else {
+          nextBtn.style.display = 'none';
+        }
+      } else {
+        nextBtn.style.display = 'none';
+      }
+
+      this.switchScreen('result');
+      this._stopPoseIfRunning();
+    },
+
+    // =========================================================
+    // 打卡日历 Calendar
+    // =========================================================
+    calYear: 0, calMonth: 0,
+    showCalendar() {
+      this._stopPoseIfRunning();
+      const now = new Date();
+      this.calYear = now.getFullYear();
+      this.calMonth = now.getMonth();
+      this._renderCalendar();
+      this.switchScreen('calendar');
+    },
+    _shiftMonth(delta) {
+      this.calMonth += delta;
+      if (this.calMonth < 0) { this.calMonth = 11; this.calYear -= 1; }
+      if (this.calMonth > 11) { this.calMonth = 0; this.calYear += 1; }
+      this._renderCalendar();
+    },
+    _renderCalendar() {
+      // 标题
+      document.getElementById('cal-title').textContent = `${this.calYear} 年 ${this.calMonth + 1} 月`;
+
+      // 构建网格（7×6 = 42 格）
+      const firstDay = new Date(this.calYear, this.calMonth, 1);
+      const startWeekday = firstDay.getDay(); // 0=Sunday
+      const daysInMonth = new Date(this.calYear, this.calMonth + 1, 0).getDate();
+      const daysPrev = new Date(this.calYear, this.calMonth, 0).getDate();
+
+      const all = Storage.getAllDaily();
+      const todayKey = Storage.dateKey();
+
+      const grid = document.getElementById('cal-grid');
+      grid.innerHTML = '';
+      const cells = [];
+
+      // 上个月尾部
+      for (let i = startWeekday - 1; i >= 0; i--) {
+        cells.push({ day: daysPrev - i, type: 'other' });
+      }
+      // 当月
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dk = `${this.calYear}-${String(this.calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+        const record = all[dk];
+        const isToday = dk === todayKey;
+        let type = 'normal';
+        if (record && record.length >= 2) type = 'full';
+        else if (record && record.length === 1) type = 'partial';
+        cells.push({ day: d, type, isToday, dateKey: dk });
+      }
+      // 下个月填充
+      const remaining = 42 - cells.length;
+      for (let d = 1; d <= remaining; d++) cells.push({ day: d, type: 'other' });
+
+      // 表头 + 日期统一渲染到 7×7 = 49 格（第一行是星期，其余是日期）
+      const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
+
+      const allCells = [];
+      // 表头行
+      weekdayLabels.forEach(w => allCells.push({ day: w, type: 'header' }));
+      // 日期格
+      cells.forEach(c => allCells.push(c));
+
+      allCells.forEach(c => {
+        const el = document.createElement('div');
+        el.className = 'cal-cell';
+        if (c.type === 'header') {
+          el.classList.add('cal-header');
+          el.style.fontWeight = '600';
+          el.style.color = 'var(--text-secondary)';
+          el.style.background = 'transparent';
+          el.style.fontSize = '11px';
+        } else if (c.type === 'other') {
+          el.classList.add('day-other');
+        } else if (c.type === 'full') {
+          el.classList.add('day-full');
+        } else if (c.type === 'partial') {
+          el.classList.add('day-partial');
+        }
+        if (c.isToday) el.classList.add('day-today');
+        el.textContent = c.day;
+        grid.appendChild(el);
+      });
+
+      // 摘要
+      const streak = Storage.streak();
+      let monthCount = 0;
+      Object.keys(all).forEach(k => {
+        if (k.startsWith(`${this.calYear}-${String(this.calMonth+1).padStart(2,'0')}`)) monthCount++;
+      });
+      document.getElementById('cal-streak').textContent = streak;
+      document.getElementById('cal-month').textContent = monthCount;
+    },
+
+    // =========================================================
+    // 每日挑战（通关后持续打卡机制）
+    // =========================================================
+    _pickDailyDifficulty() {
+      const choice = prompt('🎲 选择每日挑战难度：\n1 = 简单（热身组合）\n2 = 中等（日常训练）\n3 = 困难（全力冲刺）\n\n输入数字 1/2/3：', '2');
+      if (!choice) return;
+      const diff = { '1': 'easy', '2': 'normal', '3': 'hard' }[choice.trim()] || 'normal';
+      const today = Storage.todayKey();
+      const levelObj = this._generateDailyChallenge(diff, today);
+      this.showGame(levelObj);  // loadLevel 已兼容 level 对象
+    },
+
+    _generateDailyChallenge(difficulty, seedStr) {
+      // Mulberry32 确定性 PRNG：同一种子每天生成相同序列
+      function mulberry32(seed) {
+        return function() {
+          seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+          let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+          t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+          return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+      }
+      // 种子：日期字符串 + 难度
+      let hash = 0;
+      const s = seedStr + difficulty;
+      for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) | 0;
+      const rnd = mulberry32(hash);
+
+      const ALL_ACTIONS = ['walk', 'run', 'jump', 'squat', 'armstretch', 'leftrase', 'rightraise', 'bothraise'];
+      const LOW_ACTIONS = ['walk', 'armstretch', 'leftrase', 'rightraise'];
+      const MID_ACTIONS = ['run', 'walk', 'armstretch', 'leftrase', 'rightraise'];
+      const HIGH_ACTIONS = ['run', 'jump', 'squat', 'bothraise', 'run', 'jump'];
+
+      let pool, segLenMin, segLenMax, switchMin, switchMax;
+      if (difficulty === 'easy') {
+        pool = LOW_ACTIONS; segLenMin = 10; segLenMax = 15; switchMin = 3; switchMax = 5;
+      } else if (difficulty === 'normal') {
+        pool = MID_ACTIONS; segLenMin = 6; segLenMax = 10; switchMin = 5; switchMax = 8;
+      } else {
+        pool = HIGH_ACTIONS; segLenMin = 3; segLenMax = 5; switchMin = 10; switchMax = 14;
+      }
+
+      // 总时长固定 90s（每日挑战）
+      const targetDuration = 90;
+      const numSegs = Math.round(targetDuration / ((segLenMin + segLenMax) / 2));
+      const sequence = [];
+      let total = 0;
+      for (let i = 0; i < numSegs && total < targetDuration - segLenMin; i++) {
+        const act = pool[Math.floor(rnd() * pool.length)];
+        const len = Math.round(segLenMin + rnd() * (segLenMax - segLenMin));
+        sequence.push({ action: act, duration: len });
+        total += len;
+      }
+      // 补齐
+      if (total < targetDuration) {
+        const last = sequence[sequence.length - 1];
+        last.duration += (targetDuration - total);
+      }
+
+      // 随机选一个 bgColor（避免总是同一个）
+      const colors = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6', '#0f766e'];
+      const bg = colors[Math.floor(rnd() * colors.length)];
+
+      const diffLabel = difficulty === 'easy' ? '简单' : difficulty === 'normal' ? '中等' : '困难';
+      return {
+        id: 'daily-' + seedStr + '-' + difficulty,
+        name: '每日挑战·' + diffLabel,
+        fullName: `🎲 每日挑战（${diffLabel}）`,
+        emoji: '🎯',
+        difficulty,
+        season: null,
+        seasonLabel: '',
+        bgColor: bg,
+        geoCoord: null,
+        unlockPrev: null,
+        geoBlurb: `今日随机生成的 ${diffLabel} 难度动作组合（${numSegs} 段，共 ${targetDuration} 秒），每天不同，持续挑战！`,
+        sequence,
+        isDailyChallenge: true,
+      };
+    },
+  };
+
+  // =========================================================
+  // 启动
+  // =========================================================
+  document.addEventListener('DOMContentLoaded', () => {
+    App.init();
+    MF.App = App;
+  });
+
+})(typeof window !== 'undefined' ? window : globalThis);

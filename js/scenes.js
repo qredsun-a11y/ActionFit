@@ -1,0 +1,456 @@
+/**
+ * MovePlay 风格 —— 横版 3D 跑道 + 卡通男孩
+ * ============================================================
+ * 视觉参考：MovePlay "步伐冒险"
+ *   - 透视跑道向远方消失
+ *   - 云朵漂浮、远景山脉
+ *   - 传送门光环、障碍、收集宝石
+ *   - 蓝色连帽衫卡通男孩，跑步/跳跃帧动画
+ */
+(function (global) {
+  'use strict';
+  const MF = global.MF = global.MF || {};
+
+  // ==========================================================
+  // 1. 关卡场景 —— 天空 + 远景 + 跑道 + 装饰
+  // ==========================================================
+  // 6 种关卡的天空配色（MovePlay 风格：明亮饱和）
+  const PALETTES = {
+    hainan:  { top:'#a8edea', mid:'#60a5fa', bottom:'#1e3a8a', sun:'#fef3c7', mountain:'#374151' },
+    donghai: { top:'#fce7f3', mid:'#fda4af', bottom:'#1e40af', sun:'#fb923c', mountain:'#334155' },
+    jiangnan:{ top:'#cbd5e1', mid:'#94a3b8', bottom:'#334155', sun:'#f8fafc', mountain:'#475569' },
+    guilin:  { top:'#fef9c3', mid:'#fde68a', bottom:'#ca8a04', sun:'#fbbf24', mountain:'#15803d' },
+    huabei:  { top:'#fef3c7', mid:'#fde68a', bottom:'#a16207', sun:'#fbbf24', mountain:'#713f12' },
+    xibei:   { top:'#fed7aa', mid:'#fb923c', bottom:'#7c2d12', sun:'#fde047', mountain:'#9a3412' },
+  };
+
+  function _palette(levelId) {
+    return PALETTES[levelId] || PALETTES.hainan;
+  }
+
+  /** 画完整横版场景 */
+  function drawScene(ctx, w, h, level, opt) {
+    opt = opt || {};
+    const pal = _palette(level && level.id);
+    const t = (opt.time || 0) * 0.001;
+
+    // 1. 天空渐变
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, pal.top);
+    sky.addColorStop(0.55, pal.mid);
+    sky.addColorStop(1, pal.bottom);
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+
+    // 2. 太阳/月亮
+    _sun(ctx, w * 0.78, h * 0.22, 55, pal.sun);
+
+    // 3. 远山（3 层视差）
+    _mountains(ctx, w, h, pal.mountain);
+
+    // 4. 云朵（飘移）
+    const cloudOffset = (opt.scrollX || 0) * 0.1;
+    for (let i = 0; i < 5; i++) {
+      const cx = ((i * 280 - cloudOffset) % (w + 300) + w + 300) % (w + 300) - 150;
+      const cy = h * 0.1 + ((i * 37) % (h * 0.2));
+      _cloud(ctx, cx, cy, 35 + (i % 3) * 10);
+    }
+
+    // 5. 跑道（透视梯形）
+    _runway(ctx, w, h, level);
+
+    // 6. 装饰（椰子树/灯塔/古镇屋檐/竹筏等，在跑道两侧）
+    _sideDecor(ctx, w, h, level, opt.scrollX || 0);
+  }
+
+  /** 太阳 */
+  function _sun(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.shadowColor = color; ctx.shadowBlur = 30;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  /** 三层山脉（视差） */
+  function _mountains(ctx, w, h, baseColor) {
+    // 远层（浅）
+    ctx.fillStyle = baseColor + '40';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.55);
+    for (let i = 0; i <= 12; i++) {
+      const x = (i / 12) * w;
+      const y = h * 0.55 - Math.abs(Math.sin(i * 0.9)) * 50;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w, h * 0.7); ctx.lineTo(0, h * 0.7); ctx.closePath(); ctx.fill();
+    // 中层（中）
+    ctx.fillStyle = baseColor + '70';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.62);
+    for (let i = 0; i <= 10; i++) {
+      const x = (i / 10) * w;
+      const y = h * 0.62 - Math.abs(Math.sin(i * 1.3 + 1)) * 40;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w, h * 0.75); ctx.lineTo(0, h * 0.75); ctx.closePath(); ctx.fill();
+    // 近层（深）
+    ctx.fillStyle = baseColor + 'a0';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.68);
+    for (let i = 0; i <= 8; i++) {
+      const x = (i / 8) * w;
+      const y = h * 0.68 - Math.abs(Math.sin(i * 1.7 + 2)) * 25;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w, h * 0.8); ctx.lineTo(0, h * 0.8); ctx.closePath(); ctx.fill();
+  }
+
+  /** 云朵 */
+  function _cloud(ctx, x, y, r) {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI*2);
+    ctx.arc(x + r * 0.9, y + 5, r * 0.8, 0, Math.PI*2);
+    ctx.arc(x - r * 0.9, y + 5, r * 0.7, 0, Math.PI*2);
+    ctx.arc(x + r * 0.4, y - r * 0.7, r * 0.85, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  /** 透视跑道（梯形） */
+  function _runway(ctx, w, h, level) {
+    // 跑道梯形参数
+    const topY = h * 0.62;       // 远端消失线
+    const bottomY = h * 0.95;    // 近端
+    const topHalf = w * 0.12;    // 远端半宽
+    const bottomHalf = w * 0.42; // 近端半宽
+
+    // 地面底色（跑道周围）
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(w/2 - topHalf, topY);
+    ctx.lineTo(w/2 + topHalf, topY);
+    ctx.lineTo(w/2 + bottomHalf, bottomY);
+    ctx.lineTo(w/2 - bottomHalf, bottomY);
+    ctx.closePath();
+
+    // 跑道颜色（关卡主题色）
+    const c = level && level.bgColor || '#3b82f6';
+    const g = ctx.createLinearGradient(0, topY, 0, bottomY);
+    g.addColorStop(0, _darken(c, 0.4));
+    g.addColorStop(1, c);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // 跑道高亮（发光效果）
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 跑道中心虚线（运动指示）
+    ctx.setLineDash([18, 12]);
+    ctx.lineDashOffset = -((Date.now() * 0.1) % 30);
+    ctx.beginPath();
+    ctx.moveTo(w/2, topY); ctx.lineTo(w/2, bottomY);
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 两侧发光边缘
+    ctx.strokeStyle = c; ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 4; ctx.shadowColor = c; ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.moveTo(w/2 - topHalf, topY); ctx.lineTo(w/2 - bottomHalf, bottomY);
+    ctx.moveTo(w/2 + topHalf, topY); ctx.lineTo(w/2 + bottomHalf, bottomY);
+    ctx.stroke();
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  /** 跑道两侧关卡装饰 */
+  function _sideDecor(ctx, w, h, level, scrollX) {
+    const id = level && level.id;
+    const s = scrollX * 0.3;
+
+    // 跑道近端两侧（大）
+    // 左侧
+    if (id === 'hainan') {
+      _palm(ctx, w * 0.02, h * 0.88, 1.4);
+      _palm(ctx, w * 0.95, h * 0.90, 1.3);
+    } else if (id === 'donghai') {
+      _lighthouse(ctx, w * 0.92, h * 0.72);
+    } else if (id === 'jiangnan') {
+      _house(ctx, w * 0.05, h * 0.74);
+      _house(ctx, w * 0.90, h * 0.74);
+    } else if (id === 'guilin') {
+      _peak(ctx, w * 0.05, h * 0.58);
+      _peak(ctx, w * 0.95, h * 0.60);
+    } else if (id === 'huabei') {
+      _haystack(ctx, w * 0.06, h * 0.90);
+      _haystack(ctx, w * 0.93, h * 0.92);
+    } else if (id === 'xibei') {
+      _cactus(ctx, w * 0.04, h * 0.92);
+      _poplar(ctx, w * 0.95, h * 0.88);
+    } else {
+      _tree(ctx, w * 0.03, h * 0.90, '#166534');
+      _tree(ctx, w * 0.96, h * 0.91, '#166534');
+    }
+  }
+
+  function _palm(ctx, x, y, s) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.fillStyle = '#78350f'; ctx.fillRect(-3, -70, 6, 70);
+    ctx.fillStyle = '#15803d';
+    for (let i = 0; i < 7; i++) {
+      ctx.save(); ctx.translate(0, -70); ctx.rotate((i / 7) * Math.PI * 2 - Math.PI / 2);
+      ctx.beginPath(); ctx.ellipse(28, 0, 32, 9, 0, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  function _lighthouse(ctx, x, y) {
+    ctx.fillStyle = '#f5f5f4'; ctx.fillRect(x - 14, y - 90, 28, 90);
+    ctx.fillStyle = '#dc2626'; ctx.fillRect(x - 14, y - 90, 28, 22);
+    ctx.fillRect(x - 14, y - 50, 28, 10);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(x, y - 100, 9, 0, Math.PI*2); ctx.fill();
+  }
+  function _house(ctx, x, y) {
+    ctx.fillStyle = '#f1f5f9'; ctx.fillRect(x - 20, y - 40, 40, 40);
+    ctx.fillStyle = '#1f2937';
+    ctx.beginPath();
+    ctx.moveTo(x - 26, y - 40); ctx.lineTo(x, y - 65); ctx.lineTo(x + 26, y - 40);
+    ctx.closePath(); ctx.fill();
+  }
+  function _peak(ctx, x, y) {
+    ctx.fillStyle = '#16a34a';
+    ctx.beginPath();
+    ctx.moveTo(x - 50, y); ctx.lineTo(x, y - 100); ctx.lineTo(x + 50, y); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath();
+    ctx.moveTo(x - 15, y - 72); ctx.lineTo(x, y - 80); ctx.lineTo(x + 15, y - 72);
+    ctx.lineTo(x + 5, y - 65); ctx.lineTo(x - 5, y - 65); ctx.closePath();
+    ctx.fill();
+  }
+  function _haystack(ctx, x, y) {
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath(); ctx.arc(x, y - 12, 14, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#a16207';
+    ctx.beginPath(); ctx.arc(x - 5, y - 8, 10, 0, Math.PI*2); ctx.fill();
+  }
+  function _cactus(ctx, x, y) {
+    ctx.fillStyle = '#166534';
+    ctx.fillRect(x - 4, y - 45, 8, 45);
+    ctx.fillRect(x - 12, y - 30, 6, 20);
+    ctx.fillRect(x + 6, y - 25, 6, 18);
+  }
+  function _poplar(ctx, x, y) {
+    ctx.fillStyle = '#78350f'; ctx.fillRect(x - 3, y - 60, 6, 60);
+    ctx.fillStyle = '#a16207';
+    ctx.beginPath(); ctx.arc(x, y - 60, 18, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#65a30d';
+    ctx.beginPath(); ctx.arc(x, y - 60, 14, 0, Math.PI*2); ctx.fill();
+  }
+  function _tree(ctx, x, y, color) {
+    ctx.fillStyle = '#78350f'; ctx.fillRect(x - 3, y - 40, 6, 40);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y - 48, 20, 0, Math.PI*2); ctx.fill();
+  }
+
+  function _darken(hex, amt) {
+    const h = hex.replace('#', '');
+    const r = parseInt(h.substring(0,2), 16);
+    const g = parseInt(h.substring(2,4), 16);
+    const b = parseInt(h.substring(4,6), 16);
+    return `rgb(${Math.round(r*amt)}, ${Math.round(g*amt)}, ${Math.round(b*amt)})`;
+  }
+
+  // ==========================================================
+  // 2. MovePlay 风格卡通男孩 —— 蓝色连帽衫 + 跑步帧动画
+  // ==========================================================
+  function drawCharacter(ctx, w, h, pose, bgColor, frame, runDistance, inAir) {
+    ctx.save();
+
+    // 玩家在画布的固定位置（跑道左侧 1/3 处）
+    const playerX = w * 0.25;
+    const baseY = h * 0.78;  // 脚底位置
+
+    const t = (frame || 0) * 0.15;
+    let scale = 1.0;
+
+    // 按动作调整姿态参数
+    let bobY = 0;        // 上下弹跳
+    let rotOffset = 0;   // 旋转
+    let armSwing = 0;
+    let legSwing = 0;
+
+    const isRunning = pose === 'run' || pose === 'walk';
+    const isJumping = pose === 'jump' || inAir;
+    const isSquatting = pose === 'squat';
+
+    if (isRunning) {
+      bobY = -Math.abs(Math.sin(t)) * 4;
+      armSwing = Math.sin(t) * 14;
+      legSwing = Math.sin(t) * 18;
+    } else if (isJumping) {
+      bobY = -Math.abs(Math.sin(t)) * 20 - 25;
+      armSwing = -20;  // 举起
+      legSwing = -8;
+      // 跳跃时略微旋转（腾空感）
+      rotOffset = Math.sin(t) * 0.1;
+    } else if (isSquatting) {
+      scale = 0.75;
+      bobY = 22;
+    } else if (pose === 'bothraise') {
+      armSwing = -45;
+    } else if (pose === 'leftrase') {
+      armSwing = -45;
+    } else if (pose === 'rightraise') {
+      armSwing = 45;
+    } else if (pose === 'armstretch') {
+      armSwing = 0;
+    } else {
+      // idle
+      bobY = -Math.sin(t * 0.6) * 2;
+    }
+
+    ctx.translate(playerX, baseY + bobY);
+    ctx.rotate(rotOffset);
+    ctx.scale(scale, scale);
+
+    // —— 画身体 ——
+    const bodyH = 52;
+    const bodyW = 34;
+    const topY = -bodyH - 30;  // 头顶上方 30px 是头顶，留空间给头发
+
+    // 腿 —— 卡其色短裤 + 白球鞋
+    ctx.strokeStyle = '#a16207'; ctx.lineWidth = 14; ctx.lineCap = 'round';
+    const legOffsetL = legSwing * 0.6;
+    const legOffsetR = -legSwing * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-8, -bodyH - 2);
+    ctx.lineTo(-10 + legOffsetL, 0);
+    ctx.moveTo(8, -bodyH - 2);
+    ctx.lineTo(10 + legOffsetR, 0);
+    ctx.stroke();
+
+    // 短裤
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(-17, -bodyH - 20, 34, 20);
+    ctx.strokeStyle = '#78350f'; ctx.lineWidth = 1.5;
+    ctx.strokeRect(-17, -bodyH - 20, 34, 20);
+
+    // 球鞋（白 + 蓝鞋底）
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(-10 + legOffsetL, 4, 12, 6, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(10 + legOffsetR, 4, 12, 6, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(-22 + legOffsetL, 2, 24, 3);
+    ctx.fillRect(-2 + legOffsetR, 2, 24, 3);
+
+    // 手臂 —— 肤色
+    ctx.strokeStyle = '#fcd34d'; ctx.lineWidth = 12; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-bodyW/2 + 2, -bodyH + 4);
+    ctx.lineTo(-bodyW/2 - 14 + armSwing * 0.4, -bodyH + 12 + armSwing * 0.5);
+    ctx.moveTo(bodyW/2 - 2, -bodyH + 4);
+    ctx.lineTo(bodyW/2 + 14 - armSwing * 0.4, -bodyH + 12 - armSwing * 0.5);
+    ctx.stroke();
+    // 手掌
+    ctx.fillStyle = '#fcd34d';
+    ctx.beginPath();
+    ctx.arc(-bodyW/2 - 14 + armSwing * 0.4, -bodyH + 12 + armSwing * 0.5, 7, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bodyW/2 + 14 - armSwing * 0.4, -bodyH + 12 - armSwing * 0.5, 7, 0, Math.PI*2); ctx.fill();
+
+    // 连帽衫（蓝色）
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath();
+    ctx.moveTo(-bodyW/2 - 2, -bodyH + 4);
+    ctx.lineTo(-bodyW/2 - 2, -bodyH - 20);
+    ctx.quadraticCurveTo(0, -bodyH - 28, bodyW/2 + 2, -bodyH - 20);
+    ctx.lineTo(bodyW/2 + 2, -bodyH + 4);
+    ctx.closePath(); ctx.fill();
+
+    // 连帽衫白色拉链
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -bodyH - 18); ctx.lineTo(0, -bodyH + 2); ctx.stroke();
+    // 口袋
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-12, -bodyH + 6, 24, 10);
+
+    // 脖子
+    ctx.fillStyle = '#fcd34d';
+    ctx.fillRect(-5, -bodyH - 20, 10, 8);
+
+    // 头（圆）
+    const headCY = -bodyH - 36;
+    const headR = 22;
+    ctx.fillStyle = '#fcd34d';
+    ctx.beginPath();
+    ctx.arc(0, headCY, headR, 0, Math.PI*2); ctx.fill();
+
+    // 头发（棕色，略蓬松）
+    ctx.fillStyle = '#7c2d12';
+    ctx.beginPath();
+    ctx.arc(0, headCY - 8, headR + 2, Math.PI + 0.2, Math.PI * 2 - 0.2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-headR * 0.9, headCY - 4, 10, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath();
+    ctx.arc(headR * 0.9, headCY - 4, 10, 0, Math.PI*2); ctx.fill();
+
+    // 眼睛（大一些，可爱）
+    ctx.fillStyle = '#1f2937';
+    ctx.beginPath(); ctx.arc(-7, headCY + 2, 3.5, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(7, headCY + 2, 3.5, 0, Math.PI*2); ctx.fill();
+    // 眼睛高光
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(-5.5, headCY + 0.5, 1.2, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(8.5, headCY + 0.5, 1.2, 0, Math.PI*2); ctx.fill();
+
+    // 腮红
+    ctx.fillStyle = 'rgba(248,113,113,0.45)';
+    ctx.beginPath(); ctx.ellipse(-12, headCY + 8, 5, 3, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(12, headCY + 8, 5, 3, 0, 0, Math.PI*2); ctx.fill();
+
+    // 嘴巴（微笑）
+    ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, headCY + 9, 5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /** 角色阴影（地面投影） */
+  function drawPlayerShadow(ctx, w, h) {
+    const playerX = w * 0.25;
+    const baseY = h * 0.95;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(playerX, baseY, 28, 6, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Polyfill
+  if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+      r = Math.min(r, w/2, h/2);
+      this.beginPath();
+      this.moveTo(x + r, y);
+      this.lineTo(x + w - r, y); this.quadraticCurveTo(x + w, y, x + w, y + r);
+      this.lineTo(x + w, y + h - r); this.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      this.lineTo(x + r, y + h); this.quadraticCurveTo(x, y + h, x, y + h - r);
+      this.lineTo(x, y + r); this.quadraticCurveTo(x, y, x + r, y);
+      this.closePath();
+      return this;
+    };
+  }
+
+  MF.Scenes = { drawScene, drawCharacter, drawPlayerShadow };
+
+})(typeof window !== 'undefined' ? window : globalThis);

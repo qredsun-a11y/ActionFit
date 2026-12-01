@@ -1,0 +1,235 @@
+<!--
+  体感大冒险 · 神州行 MotionFit
+  本地启动：
+    python -m http.server 8000
+    或 VSCode Live Server 打开 index.html
+  浏览器：Chrome / Edge，需授权摄像头权限
+  抖音小游戏迁移：
+    1. 将 platform.js 替换为 DouyinPlatform（tt.* API）
+    2. 接入 tfjs-lite BlazePose Tiny 作为 DouyinPoseAdapter
+    3. 打包为 game.json + main.js 结构
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f111a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>神州行 · 体感大冒险</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- MediaPipe Pose (CDN) -->
+  <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
+  <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="vendor/mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="vendor/mediapipe/pose/pose.js"></script>
+</head>
+<body>
+  <!-- ============ 首页 ============ -->
+  <section id="screen-home" class="screen active">
+    <div class="hero">
+      <h1 class="brand">🗺️ 神州行 · 体感大冒险</h1>
+      <p class="subtitle">踏遍神州四季，在家运动闯关</p>
+
+      <!-- 神州缩略地图（真实 GeoJSON Canvas） -->
+      <div class="china-map-thumb" id="china-map-thumb">
+        <canvas id="home-map-canvas"></canvas>
+        <div class="thumb-legend">● 已点亮 ● 当前位置 ○ 未解锁</div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="stat-num" id="stat-streak">0</div>
+          <div class="stat-label">🔥 连续打卡</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-total">0</div>
+          <div class="stat-label">🏆 累计通关</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="stat-today">0</div>
+          <div class="stat-label">📅 今日打卡</div>
+        </div>
+      </div>
+
+      <div class="home-buttons">
+        <button class="btn-primary" id="btn-start">🗺️ 开始神州闯关</button>
+        <button class="btn-secondary" id="btn-calendar">📅 打卡日历</button>
+      </div>
+
+      <div class="tips">
+        <p>📷 首次使用请允许浏览器访问摄像头</p>
+        <p>🧍 请站在摄像头前方 1.5~2 米，保证全身入镜</p>
+        <p>🎯 难度由动作切换频率与运动强度决定，挑战四季神州</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 神州闯关地图 ============ -->
+  <section id="screen-map" class="screen">
+    <div class="header-bar">
+      <button class="btn-back" data-back="home">← 返回首页</button>
+      <h2>🗺️ 神州闯关地图</h2>
+      <div class="map-season-indicator" id="map-season-indicator"></div>
+    </div>
+    <div class="map-wrap">
+      <canvas id="map-canvas"></canvas>
+      <div class="map-legend">
+        <span class="legend-dot legend-locked"></span>未解锁
+        <span class="legend-dot legend-current"></span>当前关卡
+        <span class="legend-dot legend-done"></span>已通关
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 游戏中 ============ -->
+  <section id="screen-game" class="screen">
+    <div class="game-wrap" data-level-bg="">
+      <!-- 📋 任务卡（开局前显示） -->
+      <div id="mission-card" class="mission-card hidden">
+        <div class="mc-header">
+          <span class="mc-emoji" id="mc-emoji">🏝️</span>
+          <div class="mc-title">
+            <div class="mc-name" id="mc-name">关卡名称</div>
+            <div class="mc-meta" id="mc-meta">季节 · 难度</div>
+          </div>
+        </div>
+        <div class="mc-body">
+          <div class="mc-subtitle">📋 任务序列</div>
+          <div class="mc-timeline" id="mc-timeline"></div>
+          <div class="mc-desc" id="mc-desc"></div>
+        </div>
+        <button class="mc-start-btn" id="mc-start-btn">🎯 开始闯关</button>
+      </div>
+
+      <!-- 📷 骨架校准（真人匹配步骤） -->
+      <div id="calibrate-card" class="calibrate-card hidden">
+        <div class="cal-header">
+          <div class="cal-title">📷 骨架校准</div>
+          <div class="cal-sub">请让摄像头看到你的全身，站在 1.5~2 米外</div>
+        </div>
+
+        <div class="cal-preview">
+          <canvas id="cal-skeleton-canvas"></canvas>
+          <video id="cal-video" autoplay playsinline muted></video>
+          <!-- 参考人物轮廓（灰色剪影，让用户对照站位） -->
+          <div class="cal-silhouette">
+            <div class="sil-body"></div>
+            <div class="sil-head"></div>
+            <div class="sil-leg sil-leg-l"></div>
+            <div class="sil-leg sil-leg-r"></div>
+            <div class="sil-arm sil-arm-l"></div>
+            <div class="sil-arm sil-arm-r"></div>
+          </div>
+          <div class="cal-status" id="cal-status">
+            <div class="cal-status-dot" id="cal-dot"></div>
+            <span id="cal-text">正在启动摄像头…</span>
+          </div>
+        </div>
+
+        <div class="cal-metrics">
+          <div class="cal-metric">
+            <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-body"></div></div>
+            <div class="cal-label">全身可见度</div>
+          </div>
+          <div class="cal-metric">
+            <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-pos"></div></div>
+            <div class="cal-label">站位准确度</div>
+          </div>
+        </div>
+
+        <button class="cal-start-btn" id="cal-start-btn" disabled>
+          <span id="cal-btn-text">等待骨架匹配…</span>
+        </button>
+      </div>
+
+      <div class="hud">
+        <div class="hud-left">
+          <span class="hud-item">关卡：<b id="hud-level">-</b></span>
+          <span class="hud-item">进度：<b id="hud-progress">0%</b></span>
+        </div>
+        <div class="hud-center">
+          <div class="goal-bubble" id="goal-bubble">准备开始…</div>
+        </div>
+        <div class="hud-right">
+          <span class="hud-item">得分：<b id="hud-score">0</b></span>
+          <button class="btn-quit" id="btn-quit">退出</button>
+        </div>
+      </div>
+
+      <div class="stage">
+        <!-- 摄像头画面（镜像显示） -->
+        <video id="video" playsinline muted></video>
+        <!-- 姿态骨架绘制 -->
+        <canvas id="pose-canvas"></canvas>
+        <!-- 游戏场景（角色、特效） -->
+        <canvas id="game-canvas"></canvas>
+        <!-- 当前识别到的动作提示 -->
+        <div class="action-indicator" id="action-indicator">检测中…</div>
+        <!-- 换段时的大字动作提示（中央弹出） -->
+        <div class="action-flash" id="action-flash"></div>
+      </div>
+
+      <div class="task-list" id="task-list"></div>
+    </div>
+  </section>
+
+  <!-- ============ 结果页 ============ -->
+  <section id="screen-result" class="screen">
+    <div class="result-card" id="result-card">
+      <!-- 地理知识卡片背景 -->
+      <div class="result-geo-card" id="result-geo-card">
+        <div class="result-geo-emoji" id="result-emoji">🌴</div>
+        <div class="result-geo-name" id="result-geo-name">海南椰林</div>
+        <div class="result-geo-blurb" id="result-geo-blurb">热带海岛，椰林沙滩...</div>
+      </div>
+
+      <h2 id="result-title">🎉 闯关成功！</h2>
+      <div class="result-stars" id="result-stars">★★★</div>
+      <div class="result-score" id="result-score">0</div>
+      <div class="result-stats" id="result-stats"></div>
+
+      <div class="result-buttons">
+        <button class="btn-secondary" id="btn-retry">🔁 再来一次</button>
+        <button class="btn-primary" id="btn-next">➡️ 下一关</button>
+        <button class="btn-secondary" id="btn-home">🏠 返回地图</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 打卡日历 ============ -->
+  <section id="screen-calendar" class="screen">
+    <div class="header-bar">
+      <button class="btn-back" data-back="home">← 返回首页</button>
+      <h2>📅 打卡日历</h2>
+      <div></div>
+    </div>
+    <div class="calendar-wrap">
+      <div class="cal-nav">
+        <button id="cal-prev">‹</button>
+        <div id="cal-title">2026 年 12 月</div>
+        <button id="cal-next">›</button>
+      </div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <div class="cal-legend">
+        <span class="dot dot-none"></span>未打卡
+        <span class="dot dot-partial"></span>部分完成
+        <span class="dot dot-full"></span>全部完成
+      </div>
+      <div class="cal-summary">连续打卡 <b id="cal-streak">0</b> 天 · 本月 <b id="cal-month">0</b> 天</div>
+    </div>
+  </section>
+
+  <!-- 脚本加载顺序：platform → pose/storage/levels → game → main -->
+  <script src="js/platform.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/china-map.js"></script>
+  <script src="js/scenes.js"></script>
+  <script src="js/voice.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/pose.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

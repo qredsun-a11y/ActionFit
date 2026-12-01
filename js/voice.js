@@ -1,0 +1,187 @@
+/**
+ * voice.js —— 语音语音播报系统
+ * =========================================================
+ * 浏览器原生 Web Speech API（SpeechSynthesis），零依赖。
+ *   - Chrome / Edge / Safari 全部支持
+ *   - iOS Safari 支持但需要用户先交互（我们在点击"开始闯关"后触发）
+ *   - 语言：中文（zh-CN）
+ *   - 支持语音队列打断（新的高优先级语音会中断旧的）
+ */
+(function (global) {
+  'use strict';
+
+  const MF = global.MF = global.MF || {};
+
+  // 动作 → 中文短语（播报用）
+  const ACTION_ZH = {
+    run: '原地跑',
+    jump: '跳跃',
+    walk: '原地走',
+    squat: '蹲下',
+    armstretch: '手臂伸展',
+    leftrase: '左臂上举',
+    rightraise: '右臂上举',
+    bothraise: '双臂上举',
+  };
+
+  const Voice = {
+    _enabled: true,       // 总开关
+    _lastVoices: null,    // 缓存的语音列表
+    _rate: 1.15,          // 语速（正常偏快）
+    _pitch: 1.0,          // 音调
+    _volume: 1.0,         // 音量
+
+    /** 初始化：等语音引擎加载完成（异步） */
+    init() {
+      if (!('speechSynthesis' in window)) {
+        console.warn('[Voice] 当前浏览器不支持语音合成');
+        this._enabled = false;
+        return;
+      }
+      const load = () => {
+        this._lastVoices = window.speechSynthesis.getVoices();
+      };
+      load();
+      window.speechSynthesis.onvoiceschanged = load;
+
+      // 用户交互后尝试解锁（Chrome 需要）
+      document.addEventListener('click', () => this._warmUp(), { once: true });
+      document.addEventListener('touchstart', () => this._warmUp(), { once: true });
+    },
+
+    /** 预热（播放一个极短的静音以解锁 iOS） */
+    _warmUp() {
+      if (!this._enabled) return;
+      try {
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      } catch (e) {}
+    },
+
+    /** 是否支持 */
+    isSupported() { return this._enabled && 'speechSynthesis' in window; },
+
+    /** 设置开关 */
+    setEnabled(v) { this._enabled = !!v; if (!v) this.cancel(); },
+
+    /** 选中文本语音（内部） */
+    _pickZhVoice() {
+      if (!this._lastVoices || this._lastVoices.length === 0) return null;
+      // 优先选明确 zh-CN 的
+      let v = this._lastVoices.find(v => /zh(-|_)CN|Chinese/i.test(v.lang || '') || /Chinese|Mandarin/i.test(v.name || ''));
+      // 退而求其次选 ja 或其它亚洲语音（效果一般）
+      if (!v) v = this._lastVoices.find(v => v.lang && v.lang.toLowerCase().startsWith('zh'));
+      if (!v) v = this._lastVoices[0];
+      return v;
+    },
+
+    /** 播报主入口 */
+    speak(text, opts) {
+      if (!this._enabled) return;
+      if (!('speechSynthesis' in window)) return;
+      opts = opts || {};
+
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'zh-CN';
+        u.rate = opts.rate != null ? opts.rate : this._rate;
+        u.pitch = opts.pitch != null ? opts.pitch : this._pitch;
+        u.volume = opts.volume != null ? opts.volume : this._volume;
+
+        // 选语音
+        const v = this._pickZhVoice();
+        if (v) u.voice = v;
+
+        // 优先级高的打断队列（如 "糟糕" 打断 "非常好"）
+        if (opts.priority === 'high') {
+          window.speechSynthesis.cancel();
+        }
+        window.speechSynthesis.speak(u);
+      } catch (e) {
+        console.warn('[Voice] 播报失败:', e.message);
+      }
+    },
+
+    /** 清空队列 */
+    cancel() {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    },
+
+    // ============ 具体场景调用 ============
+
+    /** 倒计时：3、2、1、出发！ */
+    countdown(n) {
+      if (n > 0) this.speak(String(n), { priority: 'high', rate: 0.9 });
+      else this.speak('出发！', { priority: 'high', rate: 1.3, pitch: 1.2 });
+    },
+
+    /** 新 segment 开始：下一个动作提示 */
+    nextAction(action, remaining) {
+      const zh = ACTION_ZH[action] || action;
+      if (remaining != null && remaining < 5) {
+        this.speak(`${zh}，最后${remaining}秒`, { rate: 1.0 });
+      } else {
+        this.speak(`好，下一段：${zh}`, { rate: 1.0 });
+      }
+    },
+
+    /** 命中（加分） */
+    hit(combo) {
+      if (combo >= 6) {
+        this.speak('完美！连击六次！', { rate: 1.3, pitch: 1.3 });
+      } else if (combo >= 3) {
+        this.speak(`不错！${combo}连击`, { rate: 1.2, pitch: 1.2 });
+      } else {
+        // combo 1 时不播报，避免太吵
+      }
+    },
+
+    /** 撞障碍（combo 断） */
+    hitObstacle() {
+      this.speak('注意！撞到了', { priority: 'high', pitch: 0.8 });
+    },
+
+    /** 收集宝石 */
+    gem() {
+      // 不播报（太频繁），保留给音效
+    },
+
+    /** 跳跃触发 */
+    jump() {
+      // 不播报
+    },
+
+    /** 关卡完成 */
+    levelComplete(stars, score) {
+      this.cancel();
+      const starText = stars === 3 ? '三颗星！太棒了！'
+                    : stars === 2 ? '两颗星，很不错！'
+                    : stars === 1 ? '一颗星，继续加油！'
+                    : '完成了，再接再厉！';
+      this.speak(`关卡完成！${starText} 本次得分 ${score}`, {
+        priority: 'high', rate: 1.1, pitch: 1.1,
+      });
+    },
+
+    /** 每日打卡完成 */
+    dailyDone(streak) {
+      this.speak(`今日打卡成功！连续 ${streak} 天了，继续保持！`, {
+        priority: 'high', rate: 1.1, pitch: 1.1,
+      });
+    },
+
+    /** 热身 / 开始提示 */
+    ready(levelName) {
+      this.speak(`准备好，进入 ${levelName || '关卡'}`, { rate: 1.0, pitch: 1.05 });
+    },
+  };
+
+  MF.Voice = Voice;
+
+  // 模块加载后自动初始化
+  if (typeof window !== 'undefined') {
+    window.addEventListener('DOMContentLoaded', () => Voice.init());
+  }
+
+})(typeof window !== 'undefined' ? window : globalThis);
