@@ -283,18 +283,37 @@
       const lv = this._currentLevel();
       this._currentLevelId = lv ? lv.id : null;
       const cleared = Levels.all.filter(l => Storage.levelBest(l.id)).length;
-      const label = document.querySelector('#map-action .ma-label');
+      const totalStars = Levels.all.reduce((s, l) => {
+        const b = Storage.levelBest(l.id);
+        return s + (b ? (b.stars || 0) : 0);
+      }, 0);
+      const labelFull = document.querySelector('#map-action .ma-label-full');
+      const labelShort = document.querySelector('#map-action .ma-label-short');
+      const setLabel = (full, short) => {
+        if (labelFull) labelFull.textContent = full;
+        if (labelShort) labelShort.textContent = short;
+      };
 
-      document.getElementById('map-progress').textContent = `已点亮 ${cleared}/${Levels.all.length}`;
+      const progressEl = document.getElementById('map-progress');
+      if (progressEl) progressEl.textContent = `${cleared} / ${Levels.all.length} 站`;
+      const fill = document.getElementById('map-progress-fill');
+      if (fill) fill.style.width = `${(cleared / Levels.all.length) * 100}%`;
+      const jpStar = document.querySelector('#journey-progress .jp-text');
+      if (jpStar) jpStar.title = `已获得 ${totalStars} 颗星`;
+      this._renderJourney();
       if (!lv) {
-        label.textContent = '🏆 挑战完成';
+        setLabel('🏆 全部通关 · 挑战完成', '🏆 已完成');
+        const badgeDone = document.getElementById('ma-step');
+        if (badgeDone) badgeDone.textContent = '全程达成';
         document.getElementById('ma-emoji').textContent = '🏆';
         document.getElementById('ma-name').textContent = '全部关卡已通关';
         document.getElementById('ma-meta').textContent = '点击地图上的圆点可重玩刷分';
         this._renderLevelChips();
         return;
       }
-      label.textContent = '🎯 当前关卡';
+      setLabel('🎯 下一站 · 准备出发', '🎯 下一站');
+      const badge = document.getElementById('ma-step');
+      if (badge) badge.textContent = `第 ${Levels.all.indexOf(lv) + 1} 站`;
       document.getElementById('ma-emoji').textContent = lv.emoji;
       document.getElementById('ma-name').textContent = lv.fullName;
       document.getElementById('ma-meta').textContent =
@@ -319,15 +338,53 @@
         const isCurrent = !!current && lv.id === current.id;
         const state = isCurrent ? '当前' : done ? '已通关' : unlocked ? '可挑战' : '未解锁';
 
+        const best = Storage.levelBest(lv.id);
+        const stars = best ? (best.stars || 0) : 0;
+        const starHTML = done
+          ? `<span class="chip-stars">${[0,1,2].map(n => `<span class="${n < stars ? 'on' : ''}">★</span>`).join('')}</span>`
+          : `<span class="chip-stars"></span>`;
+
         const btn = document.createElement('button');
         btn.className = 'map-level-chip ' +
           (isCurrent ? 'st-current' : done ? 'st-done' : unlocked ? 'st-open' : 'st-locked');
-        btn.title = `${lv.fullName} · ${lv.seasonLabel} · ${this._difficultyLabel(lv.difficulty)} · ${lv.totalDuration}秒`;
+        btn.title = `${lv.fullName} · ${lv.seasonLabel} · ${this._difficultyLabel(lv.difficulty)} · ${lv.totalDuration}秒` +
+          (done ? ` · 最佳 ${best.score} 分 · ${stars} 星` : '');
         btn.innerHTML =
           `<span class="chip-top">第${i + 1}站 · ${state}</span>` +
           `<span class="chip-emoji">${unlocked ? lv.emoji : '🔒'}</span>` +
-          `<span class="chip-name"></span>`;
+          `<span class="chip-name"></span>` + starHTML;
         btn.querySelector('.chip-name').textContent = lv.name;
+        btn.onclick = () => {
+          if (!Levels.isUnlocked(lv.id)) {
+            const prev = Levels.get(lv.unlockPrev);
+            alert(`🔒 【${lv.name}】还没有解锁\n先通关【${prev ? prev.name : '前一关'}】，就能来这一站啦！`);
+            return;
+          }
+          this.showGame(lv.id);
+        };
+        box.appendChild(btn);
+      });
+    },
+
+    /** 旅程站点轴：10 站连成一条路线，已通关点亮金色、当前站呼吸高亮、未解锁灰显 */
+    _renderJourney() {
+      const box = document.getElementById('journey-nodes');
+      if (!box) return;
+      const current = this._currentLevel();
+      box.innerHTML = '';
+      Levels.all.forEach((lv, i) => {
+        const done = Storage.levelBest(lv.id) != null;
+        const unlocked = Levels.isUnlocked(lv.id);
+        const isCurrent = !!current && lv.id === current.id;
+        const state = done ? 'done' : isCurrent ? 'current' : unlocked ? 'open' : 'locked';
+        const btn = document.createElement('button');
+        btn.className = `js-node ${state}`;
+        btn.title = `${lv.fullName} · ${done ? '已通关' : isCurrent ? '当前站' : unlocked ? '可挑战' : '未解锁'}`;
+        const glyph = done ? '★' : isCurrent ? lv.emoji : unlocked ? (i + 1) : '🔒';
+        btn.innerHTML =
+          `<span class="js-node-circle">${glyph}</span>` +
+          `<span class="js-node-label"></span>`;
+        btn.querySelector('.js-node-label').textContent = lv.name.length > 4 ? lv.name.slice(0, 4) : lv.name;
         btn.onclick = () => {
           if (!Levels.isUnlocked(lv.id)) {
             const prev = Levels.get(lv.unlockPrev);
@@ -348,8 +405,8 @@
       ctx.clearRect(0, 0, w, h);
 
       // 背景（海洋蓝渐变）
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#0c1e3a'); bg.addColorStop(1, '#050914');
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#162a4a'); bg.addColorStop(0.55, '#11203a'); bg.addColorStop(1, '#0e1730');
       ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
 
       // 关卡 marker 的真实经纬度集合（用于扩展 bounds 保证 marker 在图内）
@@ -360,7 +417,7 @@
       const gj = MF.ChinaMap.getCached();
       if (gj) {
         const res = MF.ChinaMap.drawGeoJSON(ctx, gj, w, h, {
-          stroke: '#4ade80', fill: 'rgba(74,222,128,0.18)', lineWidth: 1.2,
+          stroke: '#4ecdc4', fill: 'rgba(78,205,196,0.14)', lineWidth: 1.2,
         }, markerGeos);
         project = res.project;
         bounds = res.bounds;
@@ -380,7 +437,7 @@
       this._mapProject = project;
 
       // 经纬网格（用 project 算，保证和地图对齐）
-      ctx.strokeStyle = 'rgba(74,222,128,0.12)'; ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(78,205,196,0.10)'; ctx.lineWidth = 1;
       const stepLon = (bounds.maxLon - bounds.minLon) / 7;
       const stepLat = (bounds.maxLat - bounds.minLat) / 7;
       for (let i = 0; i <= 7; i++) {
@@ -399,6 +456,35 @@
       // 关卡点（用同一个 project 定位，保证和地图对齐）
       const currentLv = this._currentLevel();
       const HIT_R = 18;
+
+      // 🌟 旅程路线：按站点顺序把关卡连成一条发光路径（主流闯关地图核心视觉）
+      if (Levels.all.length > 1) {
+        const pts = Levels.all.map(lv => project(lv.geoCoord[0], lv.geoCoord[1]));
+        // 先画整条底线路（虚线）
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.strokeStyle = 'rgba(78,205,196,0.28)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 7]);
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // 再画已走过的路段（金色实线）：连续通关的前缀
+        let walked = 0;
+        while (walked < Levels.all.length - 1 && Storage.levelBest(Levels.all[walked].id)) walked++;
+        if (walked > 0) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i <= walked; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.strokeStyle = 'rgba(255,200,87,0.75)';
+          ctx.lineWidth = 3;
+          ctx.shadowColor = '#ffc857'; ctx.shadowBlur = 10;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       Levels.all.forEach(lv => {
         const pos = project(lv.geoCoord[0], lv.geoCoord[1]);
@@ -426,16 +512,18 @@
         }
 
         if (done) {
-          // ✅ 已通关：金色 ⭐（可重玩）
-          ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 18;
-          ctx.beginPath(); ctx.arc(pos.x, pos.y, 11, 0, Math.PI*2); ctx.fill();
+          // ✅ 已通关：金色星级徽章（可重玩），显示获得的星数
+          const best = Storage.levelBest(lv.id);
+          const stars = best ? (best.stars || 0) : 0;
+          ctx.fillStyle = '#ffc857'; ctx.shadowColor = '#ffc857'; ctx.shadowBlur = 16;
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 12, 0, Math.PI*2); ctx.fill();
           ctx.shadowBlur = 0;
-          ctx.fillStyle = '#fff';
-          ctx.beginPath(); ctx.arc(pos.x, pos.y, 8, 0, Math.PI*2); ctx.fill();
-          ctx.fillStyle = '#b45309';
-          ctx.font = 'bold 10px system-ui';
+          ctx.strokeStyle = '#fff8e7'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, 12, 0, Math.PI*2); ctx.stroke();
+          ctx.fillStyle = '#7a4a00';
+          ctx.font = 'bold 11px system-ui';
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText('⭐', pos.x, pos.y + 1);
+          ctx.fillText('★'.repeat(Math.max(1, stars)), pos.x, pos.y + 1);
         } else if (isCurrent) {
           // 🎯 当前关卡：橙色大点 + ▶
           ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 22;

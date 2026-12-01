@@ -13,6 +13,11 @@
   --accent-2: #60a5fa;      /* 科技蓝 */
   --highlight: #fb923c;     /* 能量橙 */
   --danger: #f87171;
+  /* 神州旅程主题（主流休闲闯关游戏：暖色冒险 + 柔和卡片） */
+  --journey-gold: #ffc857;
+  --journey-sand: #ffe3b0;
+  --journey-teal: #4ecdc4;
+  --journey-coral: #ff8a5b;
 
   --radius-lg: 16px;
   --radius-md: 10px;
@@ -197,17 +202,82 @@ html, body {
   flex: 0 0 auto;
 }
 .header-bar h2 { font-size: 20px; font-weight: 600; }
-.map-progress {
-  font-size: 13px; font-weight: 700; color: var(--accent);
-  background: rgba(74,222,128,0.12);
-  border: 1px solid rgba(74,222,128,0.32);
-  padding: 5px 12px; border-radius: 20px;
+
+/* 旅程进度胶囊 —— 星级 + 站点数 + 进度条（主流闯关游戏标志性元素） */
+.journey-progress {
+  display: flex; align-items: center; gap: 8px;
+  background: linear-gradient(135deg, rgba(255,200,87,0.16), rgba(255,138,91,0.10));
+  border: 1px solid rgba(255,200,87,0.38);
+  padding: 6px 14px; border-radius: 24px;
   white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(255,200,87,0.12);
+}
+.jp-star { font-size: 15px; filter: drop-shadow(0 0 5px rgba(255,200,87,0.6)); }
+.jp-text { font-size: 13px; font-weight: 800; color: var(--journey-sand); letter-spacing: 0.3px; }
+.jp-track {
+  width: 68px; height: 6px; border-radius: 6px;
+  background: rgba(255,255,255,0.12); overflow: hidden;
+}
+.jp-track i {
+  display: block; height: 100%; width: 0%;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--journey-gold), var(--journey-coral));
+  transition: width 0.6s cubic-bezier(0.22,1,0.36,1);
+}
+
+/* 旅程站点轴 —— 一条串联 10 站的路线，一眼看出走到哪 */
+.journey-strip {
+  width: 100%; max-width: 960px; flex: 0 0 auto;
+  position: relative; height: 54px;
+  padding: 0 6px;
+}
+.js-track {
+  position: absolute; left: 22px; right: 22px; top: 18px; height: 4px;
+  border-radius: 4px;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,0.14) 0 8px, transparent 8px 14px);
+}
+.js-nodes {
+  position: relative; height: 100%;
+  display: flex; align-items: flex-start; justify-content: space-between;
+}
+.js-node {
+  position: relative; z-index: 1;
+  width: 40px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  background: none; border: none; cursor: pointer; font-family: inherit; padding: 0;
+}
+.js-node-circle {
+  width: 30px; height: 30px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 800;
+  background: var(--bg-card); color: var(--text-secondary);
+  border: 2px solid rgba(255,255,255,0.16);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.js-node.done .js-node-circle {
+  background: linear-gradient(135deg, var(--journey-gold), #f59e0b);
+  border-color: var(--journey-gold); color: #5a3a00;
+  box-shadow: 0 0 12px rgba(255,200,87,0.45);
+}
+.js-node.current .js-node-circle {
+  background: linear-gradient(135deg, var(--journey-coral), #f97316);
+  border-color: #fff; color: #fff;
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px rgba(255,138,91,0.28), 0 0 18px rgba(255,138,91,0.7);
+  animation: jsPulse 1.8s ease-in-out infinite;
+}
+.js-node.locked .js-node-circle { opacity: 0.42; }
+.js-node-label { font-size: 9px; color: var(--text-secondary); white-space: nowrap; }
+.js-node.current .js-node-label { color: var(--journey-sand); font-weight: 700; }
+.js-node:hover .js-node-circle { transform: translateY(-2px); }
+.js-node.current:hover .js-node-circle { transform: scale(1.18) translateY(-2px); }
+@keyframes jsPulse {
+  0%,100% { box-shadow: 0 0 0 4px rgba(255,138,91,0.28), 0 0 18px rgba(255,138,91,0.6); }
+  50%     { box-shadow: 0 0 0 7px rgba(255,138,91,0.12), 0 0 26px rgba(255,138,91,0.9); }
 }
 
 #screen-map {
-  background: radial-gradient(ellipse at top, #1a2a4f 0%, var(--bg-deep) 70%);
-  gap: 12px;
+  background: radial-gradient(ellipse at 50% -10%, #2b3a63 0%, #171b30 45%, var(--bg-deep) 100%);
+  gap: 10px;
 }
 /* 操作引导条 —— 消除「不知道点哪里」 */
 .map-guide {
@@ -228,10 +298,17 @@ html, body {
   flex: 1 1 auto;
   min-height: 380px;
   position: relative;
-  background: var(--bg-panel);
+  background: linear-gradient(160deg, #1b2a4a 0%, #16203a 55%, #12182b 100%);
+  border: 1px solid rgba(78,205,196,0.14);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255,255,255,0.05);
   overflow: hidden;
+}
+/* 地图边缘暖光晕，弱化仪表盘冷感 */
+.map-wrap::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle at 78% 22%, rgba(255,200,87,0.10), transparent 42%),
+              radial-gradient(circle at 18% 85%, rgba(78,205,196,0.08), transparent 46%);
 }
 #map-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .map-legend {
@@ -251,8 +328,8 @@ html, body {
 .map-legend span { display: inline-flex; align-items: center; }
 .legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
 .legend-locked { background: #646e8c; }
-.legend-current { background: var(--highlight); box-shadow: 0 0 8px var(--highlight); }
-.legend-done { background: #fbbf24; }
+.legend-current { background: var(--journey-coral); box-shadow: 0 0 8px var(--journey-coral); }
+.legend-done { background: var(--journey-gold); }
 
 /* 地图圆点 hover 提示 */
 .map-tooltip {
@@ -273,74 +350,96 @@ html, body {
 .map-levels-title { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
 .map-levels-title span { opacity: 0.7; }
 .map-levels {
-  display: flex; gap: 8px; overflow-x: auto;
-  padding: 2px 2px 8px;
+  display: flex; gap: 9px; overflow-x: auto;
+  padding: 3px 2px 9px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(251,146,60,0.5) rgba(255,255,255,0.05);
+  scrollbar-color: rgba(255,138,91,0.5) rgba(255,255,255,0.05);
 }
 .map-levels::-webkit-scrollbar { height: 4px; }
 .map-levels::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); border-radius: 2px; }
-.map-levels::-webkit-scrollbar-thumb { background: rgba(251,146,60,0.5); border-radius: 2px; }
+.map-levels::-webkit-scrollbar-thumb { background: rgba(255,138,91,0.5); border-radius: 2px; }
 .map-level-chip {
-  flex: 0 0 auto; min-width: 92px;
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 8px 10px; border-radius: 10px;
-  background: var(--bg-card); border: 1px solid rgba(255,255,255,0.08);
+  position: relative;
+  flex: 0 0 auto; min-width: 94px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 10px 10px 8px; border-radius: 14px;
+  background: linear-gradient(160deg, #262b48, #1d2138);
+  border: 1px solid rgba(255,255,255,0.09);
   color: var(--text-secondary); cursor: pointer; font-family: inherit;
-  transition: transform 0.15s, border-color 0.15s;
+  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
-.map-level-chip:hover { transform: translateY(-2px); }
-.chip-top { font-size: 10px; opacity: 0.75; }
-.chip-emoji { font-size: 20px; line-height: 1.2; }
-.chip-name { font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+.map-level-chip:hover { transform: translateY(-3px); }
+.chip-top { font-size: 9px; opacity: 0.7; letter-spacing: 0.3px; }
+.chip-emoji { font-size: 26px; line-height: 1.1; filter: drop-shadow(0 3px 6px rgba(0,0,0,0.3)); }
+.chip-name { font-size: 12px; font-weight: 700; color: var(--text-primary); white-space: nowrap; }
+.chip-stars { font-size: 11px; line-height: 1; letter-spacing: 1px; color: #4a4f66; height: 13px; }
+.chip-stars .on { color: var(--journey-gold); text-shadow: 0 0 6px rgba(255,200,87,0.5); }
 .map-level-chip.st-current {
-  border-color: var(--highlight); background: rgba(251,146,60,0.16);
-  box-shadow: 0 0 14px rgba(251,146,60,0.25);
+  border-color: var(--journey-coral);
+  background: linear-gradient(160deg, rgba(255,138,91,0.26), rgba(249,115,22,0.12));
+  box-shadow: 0 0 0 1px rgba(255,138,91,0.3), 0 8px 22px rgba(255,138,91,0.22);
 }
-.map-level-chip.st-current .chip-top { color: var(--highlight); opacity: 1; }
-.map-level-chip.st-done { border-color: rgba(251,191,36,0.45); }
-.map-level-chip.st-locked { opacity: 0.5; cursor: not-allowed; }
+.map-level-chip.st-current .chip-top { color: var(--journey-sand); opacity: 1; font-weight: 700; }
+.map-level-chip.st-current::before {
+  content: '▶'; position: absolute; top: -7px; right: -5px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--journey-coral); color: #fff; font-size: 10px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 3px 10px rgba(255,138,91,0.6);
+}
+.map-level-chip.st-done { border-color: rgba(255,200,87,0.5); }
+.map-level-chip.st-done .chip-top { color: var(--journey-gold); opacity: 0.95; }
+.map-level-chip.st-locked { opacity: 0.46; cursor: not-allowed; }
 .map-level-chip.st-locked .chip-emoji { filter: grayscale(1); }
 
 /* 当前关卡主卡片 —— 明确行动入口 */
 .map-action {
   width: 100%; max-width: 960px; flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 14px;
-  background: linear-gradient(120deg, var(--bg-card), #2a2f52);
-  border: 1px solid rgba(251,146,60,0.35);
+  display: flex; align-items: center; gap: 14px;
+  background: linear-gradient(115deg, rgba(255,138,91,0.14), var(--bg-card) 42%, #2a2f52);
+  border: 1px solid rgba(255,138,91,0.4);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
-  box-shadow: var(--shadow-md);
+  padding: 12px 16px;
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255,255,255,0.06);
 }
-.ma-info { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ma-badge {
+  flex: 0 0 auto;
+  font-size: 11px; font-weight: 800; color: #5a3a00;
+  background: linear-gradient(135deg, var(--journey-gold), #f59e0b);
+  padding: 6px 10px; border-radius: 10px;
+  box-shadow: 0 3px 10px rgba(255,200,87,0.3);
+  white-space: nowrap;
+}
+.ma-info { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .ma-emoji {
+  position: relative;
   font-size: 38px; line-height: 1;
-  width: 56px; height: 56px; flex: 0 0 56px;
+  width: 58px; height: 58px; flex: 0 0 58px;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(251,146,60,0.14);
-  border: 1px solid rgba(251,146,60,0.4);
-  border-radius: 14px;
+  background: radial-gradient(circle at 40% 30%, rgba(255,200,87,0.28), rgba(255,138,91,0.12));
+  border: 1px solid rgba(255,200,87,0.45);
+  border-radius: 16px;
 }
 .ma-text { min-width: 0; }
-.ma-label { font-size: 11px; color: var(--highlight); font-weight: 700; letter-spacing: 1px; }
-.ma-name { font-size: 19px; font-weight: 700; color: #fff; margin: 2px 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ma-label { font-size: 11px; color: var(--journey-coral); font-weight: 800; letter-spacing: 1px; }
+.ma-label-short { display: none; }
+.ma-name { font-size: 20px; font-weight: 800; color: #fff; margin: 2px 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ma-meta { font-size: 12px; color: var(--text-secondary); }
 .ma-start {
   flex: 0 0 auto;
   border: none; cursor: pointer; font-family: inherit;
-  font-size: 15px; font-weight: 700;
-  padding: 13px 20px; border-radius: 12px;
-  background: linear-gradient(90deg, #fb923c, #f97316);
-  color: #1a0f00;
+  font-size: 16px; font-weight: 800; letter-spacing: 0.5px;
+  padding: 14px 24px; border-radius: 14px;
+  background: linear-gradient(135deg, #ffb14e, var(--journey-coral));
+  color: #3a1a00;
   animation: maGlow 2s ease-in-out infinite;
   transition: transform 0.15s;
 }
 .ma-start:hover { transform: translateY(-2px); }
 .ma-start:active { transform: scale(0.96); }
 @keyframes maGlow {
-  0%,100% { box-shadow: 0 6px 20px rgba(251,146,60,0.4); }
-  50%     { box-shadow: 0 8px 28px rgba(251,146,60,0.75); }
+  0%,100% { box-shadow: 0 6px 18px rgba(255,138,91,0.4); }
+  50%     { box-shadow: 0 8px 28px rgba(255,138,91,0.72); }
 }
 
 /* ============ 游戏中 Game ============ */
@@ -874,17 +973,31 @@ html, body {
   .stat-card { padding: 10px 6px; min-width: 70px; }
   .stat-num { font-size: 22px; }
   .hud { padding: 8px 10px; font-size: 12px; }
-  .map-wrap { min-height: 340px; }
+  .map-wrap { min-height: 300px; }
   .header-bar { padding: 4px 0 0; }
-  .header-bar h2 { font-size: 17px; }
-  .map-progress { font-size: 11px; padding: 4px 9px; }
+  .header-bar h2 { font-size: 16px; }
+  .journey-progress { padding: 5px 10px; gap: 6px; }
+  .jp-star { font-size: 13px; }
+  .jp-text { font-size: 11px; }
+  .jp-track { width: 44px; }
+  .journey-strip { height: 46px; padding: 0 2px; }
+  .js-node-circle { width: 24px; height: 24px; font-size: 10px; }
+  .js-node-label { font-size: 8px; }
+  .js-track { top: 14px; left: 16px; right: 16px; }
   .map-guide { font-size: 12px; padding: 8px 10px; }
-  .map-level-chip { min-width: 84px; padding: 7px 8px; }
-  .map-action { padding: 12px; gap: 10px; }
-  .ma-emoji { width: 46px; height: 46px; flex-basis: 46px; font-size: 30px; }
-  .ma-name { font-size: 16px; }
+  .map-level-chip { min-width: 80px; padding: 8px 7px 6px; }
+  .chip-emoji { font-size: 22px; }
+  .map-action { padding: 10px 11px; gap: 9px; flex-wrap: nowrap; }
+  .ma-badge { display: none; }
+  .ma-emoji { width: 42px; height: 42px; flex-basis: 42px; font-size: 26px; }
+  .ma-info { min-width: 0; flex: 1 1 auto; }
+  .ma-text { min-width: 0; }
+  .ma-label { font-size: 10px; white-space: nowrap; }
+  .ma-label-full { display: none; }
+  .ma-label-short { display: inline; }
+  .ma-name { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ma-meta { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ma-start { font-size: 14px; padding: 12px 14px; }
+  .ma-start { font-size: 13px; padding: 11px 12px; white-space: nowrap; flex: 0 0 auto; }
   /* 游戏 HUD 在手机横屏时更紧凑 */
   .hud-left, .hud-right { gap: 10px; }
   .hud-item { font-size: 11px; }

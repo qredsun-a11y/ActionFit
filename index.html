@@ -71,7 +71,17 @@
     <div class="header-bar">
       <button class="btn-back" data-back="home">← 返回首页</button>
       <h2>🗺️ 神州闯关地图</h2>
-      <div class="map-progress" id="map-progress">已点亮 0/10</div>
+      <div class="journey-progress" id="journey-progress">
+        <span class="jp-star">⭐</span>
+        <span class="jp-text" id="map-progress">0 / 10 站</span>
+        <span class="jp-track"><i id="map-progress-fill"></i></span>
+      </div>
+    </div>
+
+    <!-- 章节进度：旅程地图式站点轴 -->
+    <div class="journey-strip" id="journey-strip">
+      <div class="js-track"></div>
+      <div class="js-nodes" id="journey-nodes"></div>
     </div>
 
     <!-- 操作引导：明确告诉用户「点哪里、怎么开始」 -->
@@ -98,10 +108,11 @@
 
     <!-- 当前关卡主卡片：最强行动入口 -->
     <div class="map-action" id="map-action">
+      <div class="ma-badge" id="ma-step">第 1 站</div>
       <div class="ma-info">
         <div class="ma-emoji" id="ma-emoji">🌴</div>
         <div class="ma-text">
-          <div class="ma-label">🎯 当前关卡</div>
+          <div class="ma-label"><span class="ma-label-full">🎯 下一站 · 准备出发</span><span class="ma-label-short">🎯 下一站</span></div>
           <div class="ma-name" id="ma-name">海南椰林·仲夏</div>
           <div class="ma-meta" id="ma-meta">仲夏 · 入门 · 65秒</div>
         </div>
