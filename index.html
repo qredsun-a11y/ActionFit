@@ -192,6 +192,8 @@
         <canvas id="pose-canvas"></canvas>
         <!-- 游戏场景（角色、特效） -->
         <canvas id="game-canvas"></canvas>
+        <!-- 3D 角色层（WebGL 叠加，骨架实时驱动；不可用时自动隐藏回退 2D） -->
+        <canvas id="three-canvas"></canvas>
         <!-- 当前识别到的动作提示 -->
         <div class="action-indicator" id="action-indicator">检测中…</div>
         <!-- 换段时的大字动作提示（中央弹出） -->
@@ -256,6 +258,9 @@
   <script src="js/voice.js"></script>
   <script src="js/levels.js"></script>
   <script src="js/pose.js"></script>
+  <!-- Three.js（本地自托管 UMD，r160；国内 CDN 间歇阻断） -->
+  <script src="vendor/three/three.min.js"></script>
+  <script src="js/three-avatar.js"></script>
   <script src="js/game.js"></script>
   <script src="js/main.js"></script>
 </body>

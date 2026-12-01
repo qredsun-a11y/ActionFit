@@ -139,6 +139,7 @@
         this.hits.push({ action: actionType, ts: performance.now(), ok: true });
         this._charPose = actionType;
         this._spawnHitParticles();
+        if (MF.Avatar3D && MF.Avatar3D.isEnabled()) MF.Avatar3D.flashHit();
         if (MF.Voice) MF.Voice.hit(this.combo);
       } else {
         // 不匹配动作不语音播报（避免用户做错时被训斥）
@@ -254,8 +255,10 @@
         });
       }
 
-      // 渲染
+      // 渲染（2D 场景 + 3D 角色叠加层）
       this._render();
+      const a3 = MF.Avatar3D;
+      if (a3 && a3.isEnabled() && a3._visible) a3.render(dt);
 
       // 关卡结束
       if (this.state === STATE.PLAYING && this.segmentIndex >= this.level.sequence.length) {
@@ -364,8 +367,11 @@
       }
 
       // 4. 角色
+      // 3D 角色可用时隐藏 2D 角色（骨架实时驱动），否则回退 2D 预设动画
+      const a3 = MF.Avatar3D;
+      const use3D = a3 && a3.isEnabled() && a3._visible;
       if (this.state === STATE.COUNTDOWN || this.state === STATE.PLAYING) {
-        this._drawCharacter(w, h);
+        if (!use3D) this._drawCharacter(w, h);
       }
 
       // 5. 粒子 + 倒计时

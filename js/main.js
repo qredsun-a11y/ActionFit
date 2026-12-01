@@ -138,6 +138,13 @@
       });
       window.addEventListener('resize', () => {
         if (self.currentScreen === 'map') self._renderMap();
+        if (self.currentScreen === 'game') {
+          const a3 = MF.Avatar3D;
+          if (a3 && a3.isEnabled() && a3._visible) {
+            const stage = document.getElementById('three-canvas').parentNode;
+            a3.resize(stage.clientWidth, stage.clientHeight);
+          }
+        }
       });
 
       // 游戏 HUD 退出
@@ -814,6 +821,8 @@
 
       // Game
       this.game.loadLevel(levelId, gameCanvas);
+      // 3D 角色叠加层（WebGL 不可用时自动回退 2D）
+      this._initAvatar3D();
       if (MF.Voice) MF.Voice.ready(lv && lv.name);
       this.game.start();
 
@@ -879,7 +888,36 @@
     _skeletonLoop() {
       if (this.currentScreen !== 'game') return;
       this.pose.drawSkeleton();
+      // 骨架关键点 → 3D 角色（实时同步，非预设动画）
+      const a3 = MF.Avatar3D;
+      if (a3 && a3.isEnabled() && a3._visible && this.pose.lastLandmarks) {
+        a3.updateFromPose(this.pose.lastLandmarks);
+      }
       this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
+    },
+
+    /** 初始化 3D 角色叠加层（WebGL 不可用时静默回退 2D） */
+    _initAvatar3D() {
+      const a3 = MF.Avatar3D;
+      const canvas = document.getElementById('three-canvas');
+      if (!a3 || !canvas) return;
+      if (!a3._renderer) {
+        if (!a3.init(canvas)) return;
+      }
+      a3.reset();
+      const stage = canvas.parentNode;
+      const w = stage.clientWidth, h = stage.clientHeight;
+      a3.resize(w, h);
+      a3.setVisible(true);
+      canvas.classList.add('active');
+    },
+
+    /** 隐藏 3D 层，回到 2D 场景 */
+    _hideAvatar3D() {
+      const a3 = MF.Avatar3D;
+      const canvas = document.getElementById('three-canvas');
+      if (a3) a3.setVisible(false);
+      if (canvas) canvas.classList.remove('active');
     },
 
     _stopHudTimer() {
@@ -896,6 +934,7 @@
     _quitGame() {
       if (!confirm('确认退出当前关卡？进度将不保存。')) return;
       this._stopPoseIfRunning();
+      this._hideAvatar3D();
       this.showMap();
     },
 
@@ -904,6 +943,7 @@
     // =========================================================
     _onGameResult(result) {
       this._stopHudTimer();
+      this._hideAvatar3D();
       // 保存打卡 + 最高分
       Storage.addDailyLevel(Storage.dateKey(), result.level.id, result.score, result.stars);
       Storage.setLevelBest(result.level.id, result.score, result.stars);
