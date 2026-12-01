@@ -30,6 +30,8 @@
     _rate: 1.15,          // 语速（正常偏快）
     _pitch: 1.0,          // 音调
     _volume: 1.0,         // 音量
+    _lastText: '',        // 上一句播报文本（同句节流用）
+    _lastAt: 0,           // 上一句播报时间
 
     /** 初始化：等语音引擎加载完成（异步） */
     init() {
@@ -81,6 +83,14 @@
       if (!this._enabled) return;
       if (!('speechSynthesis' in window)) return;
       opts = opts || {};
+
+      // 防御：同一句话短时间内不重复入队。
+      // 帧循环里若误触发多次（如「最后3秒」），没有这层保护会把队列塞满。
+      const now = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      if (text === this._lastText && now - this._lastAt < 800) return;
+      this._lastText = text;
+      this._lastAt = now;
 
       try {
         const u = new SpeechSynthesisUtterance(text);

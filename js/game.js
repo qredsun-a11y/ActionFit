@@ -60,6 +60,7 @@
       // 倒计时
       this.countdownRemain = 3;        // 剩余秒数
       this.countdownPhase = 0;         // 当前显示数字
+      this._last3Warned = false;       // 本段是否已播报「最后3秒」，防止逐帧重复
 
       this._tick = this._tick.bind(this);
     }
@@ -98,6 +99,7 @@
       this._activeAction = null;
       this.countdownRemain = 3;
       this.countdownPhase = 0;
+      this._last3Warned = false;
     }
 
     /** 开始：3-2-1 倒计时 → 游戏中 */
@@ -267,15 +269,19 @@
       this.segmentElapsed = this.elapsed - segStart;
 
       // 快结束时语音提醒（最后 3 秒）
+      // ⚠️ remain 用 Math.ceil，值为 3 会持续整整 1 秒（约 60 帧）。
+      // 必须加一次性标记，否则每帧都入队一条「最后3秒」，把其它语音全部淹没。
       const remain = Math.ceil(seg.duration - this.segmentElapsed);
-      if (remain === 3 && MF.Voice) {
-        MF.Voice.nextAction(seg.action, 3);
+      if (remain === 3 && !this._last3Warned) {
+        this._last3Warned = true;
+        if (MF.Voice) MF.Voice.nextAction(seg.action, 3);
       }
 
       if (this.segmentElapsed >= seg.duration) {
         this.segmentIndex += 1;
         this.segmentElapsed = 0;
         this._lastActionAction = null; // 换 segment 重置防抖
+        this._last3Warned = false;     // 新段落允许再次播报「最后3秒」
         // 播报下一个 segment 的动作
         const next = this._currentSegment();
         if (next && MF.Voice) {
