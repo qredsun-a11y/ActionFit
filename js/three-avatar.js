@@ -1,9 +1,13 @@
 /**
  * three-avatar.js —— WebGL 3D 角色层（骨架实时驱动）
  * ============================================================
+ * 角色形象：原创「田园男性兔子」——稻草宽檐帽 + 卡其背带裤 +
+ *   暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。只取田园兔通用意象，
+ *   刻意规避任何现有动画 IP 的制服/徽章/道具等标志元素。
+ *
  * 设计原则：
  *   - 叠加在现有 Canvas 2D 场景之上，不替换原有画面与游戏逻辑
- *   - 12 个关节由 MediaPipe landmarks 逐帧驱动（不是预设动画切换）
+ *   - 13 个关节由 MediaPipe landmarks 逐帧驱动（不是预设动画切换）
  *   - 髋部中点做锚点、肩宽做尺度归一化 → 不同身高/站位都能对齐
  *   - WebGL 不可用 / 骨架数据缺失时自动隐藏，回退到 2D 角色
  *
@@ -100,24 +104,36 @@
       }
     },
 
-    /** 用基础几何体拼装低多边形卡通跑者 */
+    /** 用基础几何体拼装「田园男性兔子」角色
+     *  原创设计：稻草帽 + 卡其背带裤 + 暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。
+     *  刻意规避动画 IP 的警服/警徽/道具等标志元素，只取田园兔的通用意象。
+     *  关节与骨骼数量、骨架驱动逻辑保持不变。
+     */
     _buildAvatar() {
       const root = this._root = new THREE.Group();
       this._scene.add(root);
 
-      const skin = new THREE.MeshLambertMaterial({ color: 0xfcd34d });
-      const hoodie = new THREE.MeshLambertMaterial({ color: 0x2563eb });
-      const shorts = new THREE.MeshLambertMaterial({ color: 0x92400e });
-      const shoe = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+      // 田园大地色系
+      const fur      = new THREE.MeshLambertMaterial({ color: 0xd2a679 }); // 暖沙棕毛
+      const furLight = new THREE.MeshLambertMaterial({ color: 0xead9c2 }); // 口鼻/肚皮浅毛
+      const earIn    = new THREE.MeshLambertMaterial({ color: 0xe8a0a6 }); // 内耳粉
+      const khaki    = new THREE.MeshLambertMaterial({ color: 0x8b7355 }); // 卡其背带裤
+      const moss     = new THREE.MeshLambertMaterial({ color: 0x5d7c4a }); // 苔绿上衣
+      const straw    = new THREE.MeshLambertMaterial({ color: 0xe3c16f }); // 稻草帽
+      const strawBd  = new THREE.MeshLambertMaterial({ color: 0x9a6b3f }); // 帽带
+      const carrot   = new THREE.MeshLambertMaterial({ color: 0xea580c }); // 胡萝卜胸针
+      const leaf     = new THREE.MeshLambertMaterial({ color: 0x4d9f4a }); // 萝卜叶
+      const dark     = new THREE.MeshLambertMaterial({ color: 0x2e2a26 }); // 五官深色
 
-      // 关节球（15 个）
+      // 关节球（15 个）—— 索引不变，仅换毛色
       const joints = this._joints = {};
       const jointKeys = Object.keys(L);
       jointKeys.forEach(k => {
         const isCore = k === 'LEFT_HIP' || k === 'RIGHT_HIP' ||
                        k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER';
+        const isFoot = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0;
         const geo = new THREE.SphereGeometry(isCore ? 0.075 : 0.06, 10, 8);
-        const mat = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0 ? shorts : skin;
+        const mat = isFoot ? khaki : fur;
         const m = new THREE.Mesh(geo, mat);
         joints[k] = m;
         root.add(m);
@@ -129,7 +145,7 @@
                       pair[0].indexOf('ELBOW') >= 0 && pair[1].indexOf('WRIST') >= 0;
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
-        const color = isLeg ? 0x92400e : isArm ? 0xfcd34d : 0x2563eb;
+        const color = isLeg ? 0x8b7355 : isArm ? 0xd2a679 : 0x5d7c4a;
         const geo = new THREE.CylinderGeometry(0.055, 0.055, 1, 8);
         geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
         const mat = new THREE.MeshLambertMaterial({ color });
@@ -139,19 +155,120 @@
         return m;
       });
 
-      // 头（球）
-      this._head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.27, 16, 14),
-        new THREE.MeshLambertMaterial({ color: 0xfcd34d })
-      );
-      root.add(this._head);
+      // ===== 头部 Group：兔子头 + 长耳 + 五官 + 稻草帽 =====
+      // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
+      const head = new THREE.Group();
+      this._head = head;
 
-      // 躯干（连帽衫，稍扁的盒）
-      this._body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.78, 0.34),
-        hoodie
-      );
-      root.add(this._body);
+      // 头颅（略宽，偏方下颌 → 男性化）
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), fur);
+      skull.scale.set(1.05, 0.95, 1.0);
+      head.add(skull);
+
+      // 口鼻（前突，浅毛）
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), furLight);
+      muzzle.position.set(0, -0.10, 0.22);
+      muzzle.scale.set(1, 0.8, 0.9);
+      head.add(muzzle);
+
+      // 粉鼻
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), earIn);
+      nose.position.set(0, -0.06, 0.35);
+      head.add(nose);
+
+      // 门牙（兔子标志）
+      const toothGeo = new THREE.BoxGeometry(0.075, 0.065, 0.025);
+      [-1, 1].forEach(s => {
+        const t = new THREE.Mesh(toothGeo, new THREE.MeshLambertMaterial({ color: 0xfffdf5 }));
+        t.position.set(0.043 * s, -0.17, 0.325);
+        head.add(t);
+      });
+
+      // 眼睛 + 粗眉（男性化）
+      [-1, 1].forEach(s => {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), dark);
+        eye.position.set(0.11 * s, 0.03, 0.245);
+        head.add(eye);
+        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 0.025), dark);
+        brow.position.set(0.11 * s, 0.105, 0.25);
+        brow.rotation.z = -0.16 * s; // 眉毛略压低，坚毅感
+        head.add(brow);
+      });
+
+      // 长耳朵（左右各一，内耳粉色；骨架驱动时随头部整体移动）
+      this._ears = [];
+      [-1, 1].forEach(s => {
+        const ear = new THREE.Group();
+        const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), fur);
+        outer.scale.set(0.75, 3.4, 0.6);
+        ear.add(outer);
+        const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), earIn);
+        inner.scale.set(0.7, 3.1, 0.45);
+        inner.position.set(0, 0.01, 0.045);
+        ear.add(inner);
+        ear.position.set(0.15 * s, 0.36, -0.03);
+        ear.rotation.z = -0.20 * s;
+        ear.userData.side = s;
+        head.add(ear);
+        this._ears.push(ear);
+      });
+
+      // 稻草宽檐帽（压在耳根，田园标志）
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.028, 18), straw);
+      brim.position.y = 0.20;
+      head.add(brim);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.17, 14), straw);
+      crown.position.y = 0.30;
+      head.add(crown);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.04, 14), strawBd);
+      band.position.y = 0.235;
+      head.add(band);
+
+      root.add(head);
+
+      // ===== 躯干 Group：苔绿上衣 + 卡其背带裤 =====
+      const body = new THREE.Group();
+      this._body = body;
+
+      const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.56, 0.32), moss);
+      shirt.position.y = 0.16;
+      body.add(shirt);
+
+      const pants = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.34), khaki);
+      pants.position.y = -0.23;
+      body.add(pants);
+
+      // 背带（两条）
+      [-1, 1].forEach(s => {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.42, 0.025), khaki);
+        strap.position.set(0.17 * s, 0.06, 0.172);
+        body.add(strap);
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), straw);
+        btn.position.set(0.17 * s, -0.14, 0.175);
+        body.add(btn);
+      });
+
+      // 胡萝卜胸针（田园劳作符号，非动画 IP 道具）
+      const carrotMesh = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 7), carrot);
+      carrotMesh.position.set(-0.19, 0.2, 0.175);
+      carrotMesh.rotation.x = 0.22;
+      body.add(carrotMesh);
+      const leafMesh = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.07, 5), leaf);
+      leafMesh.position.set(-0.19, 0.29, 0.175);
+      body.add(leafMesh);
+
+      // 浅色肚皮
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), furLight);
+      belly.scale.set(0.9, 1.2, 0.4);
+      belly.position.set(0, -0.1, 0.17);
+      body.add(belly);
+
+      root.add(body);
+
+      // 绒球尾巴（固定在髋部后方）
+      this._tail = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), furLight);
+      this._tail.position.set(0, 0.74, -0.3);
+      root.add(this._tail);
 
       // 命中光环
       this._glow = new THREE.Mesh(
@@ -268,8 +385,22 @@
       });
 
       // 头 / 躯干
-      if (p.NOSE) this._head.position.set(p.NOSE[0], p.NOSE[1], p.NOSE[2]);
       const sl = p.LEFT_SHOULDER, sr = p.RIGHT_SHOULDER;
+      if (p.NOSE) {
+        this._head.position.set(p.NOSE[0], p.NOSE[1], p.NOSE[2]);
+        // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
+        if (sl && sr) {
+          const tilt = Math.atan2(sr[1] - sl[1], sr[0] - sl[0]);
+          this._head.rotation.z = tilt * 0.35;
+          // 耳朵惯性：侧倾时反向摆一点，跳跃时上扬
+          if (this._ears) {
+            this._ears.forEach((ear, i) => {
+              const side = ear.userData.side || (i === 0 ? -1 : 1);
+              ear.rotation.z = -0.20 * side - tilt * 0.5;
+            });
+          }
+        }
+      }
       const hl = p.LEFT_HIP, hr = p.RIGHT_HIP;
       if (sl && sr && hl && hr) {
         const cx = (sl[0] + sr[0] + hl[0] + hr[0]) / 4;
