@@ -217,8 +217,8 @@
         let project;
         if (gj) {
           const res = MF.ChinaMap.drawGeoJSON(ctx, gj, w, h, {
-            stroke: 'rgba(74,222,128,0.8)',
-            fill: 'rgba(74,222,128,0.18)',
+            stroke: 'rgba(78,205,196,0.8)',
+            fill: 'rgba(78,205,196,0.16)',
             lineWidth: 1.2,
           }, markerGeos);
           project = res.project;
@@ -242,9 +242,9 @@
           ctx.beginPath();
           ctx.arc(pos.x, pos.y, 4, 0, Math.PI*2);
           if (done) {
-            ctx.fillStyle = '#fbbf24'; ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 6;
+            ctx.fillStyle = '#ffc857'; ctx.shadowColor = '#ffc857'; ctx.shadowBlur = 6;
           } else if (unlocked) {
-            ctx.fillStyle = '#fb923c'; ctx.shadowColor = '#fb923c'; ctx.shadowBlur = 4;
+            ctx.fillStyle = '#ff8a5b'; ctx.shadowColor = '#ff8a5b'; ctx.shadowBlur = 4;
           } else {
             ctx.fillStyle = 'rgba(100,110,140,0.4)';
           }
@@ -1086,6 +1086,12 @@
       Storage.setLevelBest(result.level.id, result.score, result.stars);
 
       const lv = result.level;
+      // 旅程印章：第 N 站 已完成
+      const stamp = document.getElementById('result-stamp');
+      if (stamp) {
+        const idx = Levels.all.indexOf(lv) + 1;
+        stamp.textContent = `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成`;
+      }
       // 地理知识卡背景
       const geoCard = document.getElementById('result-geo-card');
       geoCard.style.background = `linear-gradient(135deg, ${lv.bgColor}dd, ${lv.bgColor}66)`;
@@ -1099,9 +1105,8 @@
       document.getElementById('result-stars').textContent =
         '★'.repeat(result.stars) + '☆'.repeat(3 - result.stars);
       document.getElementById('result-stats').innerHTML =
-        `有效动作：${result.hitCount}/${result.totalSegs} 段 · ` +
-        `完成率：${Math.round(result.rate * 100)}% · ` +
-        `用时：${Math.round(result.duration)}s`;
+        `有效动作 <b>${result.hitCount}/${result.totalSegs}</b> 段<br>` +
+        `完成率 <b>${Math.round(result.rate * 100)}%</b> · 用时 <b>${Math.round(result.duration)}s</b>`;
 
       // 下一关按钮
       const nextId = Levels.nextId(lv.id);

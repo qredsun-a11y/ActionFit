@@ -55,7 +55,7 @@ html, body {
 
 /* ============ 首页 Home ============ */
 #screen-home {
-  background: radial-gradient(ellipse at top, #1e3a5f 0%, var(--bg-deep) 70%);
+  background: radial-gradient(ellipse at 50% -10%, #2b3a63 0%, #171b30 45%, var(--bg-deep) 100%);
 }
 
 .hero {
@@ -70,12 +70,13 @@ html, body {
 
 .brand {
   font-size: 32px;
-  font-weight: 700;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  font-weight: 800;
+  background: linear-gradient(135deg, var(--journey-sand) 0%, var(--journey-gold) 45%, var(--journey-coral) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   text-align: center;
+  filter: drop-shadow(0 3px 12px rgba(255,200,87,0.25));
 }
 
 .subtitle {
@@ -88,10 +89,11 @@ html, body {
 .china-map-thumb {
   width: 100%;
   max-width: 360px;
-  background: var(--bg-panel);
+  background: linear-gradient(160deg, #1b2a4a 0%, #16203a 55%, #12182b 100%);
+  border: 1px solid rgba(78,205,196,0.16);
   border-radius: var(--radius-lg);
   padding: 12px;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255,255,255,0.05);
 }
 .china-map-thumb canvas { width: 100%; height: auto; display: block; border-radius: 10px; }
 .china-map-thumb .thumb-legend {
@@ -113,20 +115,32 @@ html, body {
   justify-content: center;
 }
 .stat-card {
+  position: relative;
   flex: 1;
-  background: var(--bg-panel);
-  border-radius: var(--radius-md);
-  padding: 14px 10px;
+  background: linear-gradient(165deg, #262b48, #1d2138);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 14px;
+  padding: 15px 10px 13px;
   text-align: center;
   min-width: 90px;
   box-shadow: var(--shadow-md);
+  overflow: hidden;
 }
+.stat-card::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, var(--journey-gold), var(--journey-coral));
+}
+.stat-card:nth-child(2)::before { background: linear-gradient(90deg, var(--journey-coral), #f97316); }
+.stat-card:nth-child(3)::before { background: linear-gradient(90deg, var(--journey-teal), #60a5fa); }
 .stat-num {
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--accent);
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--journey-gold);
   line-height: 1.1;
+  text-shadow: 0 2px 10px rgba(255,200,87,0.25);
 }
+.stat-card:nth-child(2) .stat-num { color: var(--journey-coral); text-shadow: 0 2px 10px rgba(255,138,91,0.25); }
+.stat-card:nth-child(3) .stat-num { color: var(--journey-teal); text-shadow: 0 2px 10px rgba(78,205,196,0.25); }
 .stat-label {
   font-size: 12px;
   color: var(--text-secondary);
@@ -150,13 +164,14 @@ html, body {
   font-family: inherit;
 }
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent) 0%, #22c55e 100%);
-  color: #0a0f1a;
+  background: linear-gradient(135deg, #ffb14e 0%, var(--journey-coral) 100%);
+  color: #3a1a00;
+  font-weight: 800;
   padding: 14px 24px;
   width: 100%;
-  box-shadow: 0 4px 20px rgba(74, 222, 128, 0.35);
+  box-shadow: 0 4px 20px rgba(255, 138, 91, 0.35);
 }
-.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(74,222,128,0.5); }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(255,138,91,0.55); }
 
 .btn-secondary {
   background: var(--bg-card);
@@ -854,42 +869,74 @@ html, body {
 
 /* ============ 结果页 Result ============ */
 #screen-result {
-  background: radial-gradient(ellipse at top, #2d3b5f 0%, var(--bg-deep) 70%);
+  background: radial-gradient(ellipse at 50% -10%, #2b3a63 0%, #171b30 45%, var(--bg-deep) 100%);
 }
+/* 结算卡做成「旅程护照印章」—— 邮票齿孔边 + 暖金光晕 */
 .result-card {
   max-width: 460px;
   width: 100%;
-  background: var(--bg-panel);
-  border-radius: var(--radius-lg);
-  padding: 24px;
-  box-shadow: var(--shadow-lg);
+  background: linear-gradient(165deg, #262b48, #1a1e33);
+  border: 1px solid rgba(255,200,87,0.28);
+  border-radius: 20px;
+  padding: 22px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255,255,255,0.06);
   text-align: center;
   margin-top: 20px;
+  position: relative;
+}
+.result-card::before {
+  content: ''; position: absolute; inset: 0; border-radius: 20px; pointer-events: none;
+  background: radial-gradient(circle at 50% 0%, rgba(255,200,87,0.14), transparent 55%);
+}
+/* 印章徽章：第 N 站 已完成 */
+.result-stamp {
+  position: absolute; top: -13px; left: 50%; transform: translateX(-50%) rotate(-4deg);
+  z-index: 2;
+  background: linear-gradient(135deg, var(--journey-gold), var(--journey-coral));
+  color: #4a2600; font-size: 12px; font-weight: 800; letter-spacing: 1px;
+  padding: 6px 16px; border-radius: 8px;
+  border: 2px dashed rgba(255,255,255,0.6);
+  box-shadow: 0 4px 14px rgba(255,138,91,0.4);
+  white-space: nowrap;
 }
 .result-geo-card {
-  border-radius: var(--radius-md);
-  padding: 20px 16px;
-  margin-bottom: 16px;
+  border-radius: 14px;
+  padding: 18px 16px;
+  margin: 8px 0 18px;
   color: #fff;
   text-shadow: 0 2px 4px rgba(0,0,0,0.5);
   position: relative;
   overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.18);
+  /* 邮票感：双层描边 + 暖色内发光（避免 mask 裁切圆角的兼容问题） */
+  box-shadow: 0 6px 18px rgba(0,0,0,0.25), inset 0 0 0 4px rgba(255,255,255,0.06), inset 0 0 30px rgba(255,200,87,0.10);
 }
-.result-geo-emoji { font-size: 40px; margin-bottom: 4px; }
-.result-geo-name { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+.result-geo-emoji { font-size: 42px; margin-bottom: 4px; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.3)); }
+.result-geo-name { font-size: 19px; font-weight: 800; margin-bottom: 8px; }
 .result-geo-blurb {
   font-size: 13px;
   line-height: 1.6;
   opacity: 0.95;
 }
-.result-card h2 { font-size: 22px; margin-bottom: 8px; }
-.result-stars { font-size: 32px; color: #fbbf24; margin-bottom: 8px; letter-spacing: 2px; }
-.result-score { font-size: 48px; font-weight: 700; color: var(--accent); line-height: 1; margin-bottom: 8px; }
-.result-stats { font-size: 13px; color: var(--text-secondary); margin-bottom: 20px; line-height: 1.8; }
+.result-card h2 { font-size: 24px; font-weight: 800; margin-bottom: 10px; color: var(--journey-sand); }
+.result-stars { font-size: 40px; color: var(--journey-gold); margin-bottom: 10px; letter-spacing: 4px; text-shadow: 0 0 16px rgba(255,200,87,0.5); }
+.result-score {
+  font-size: 54px; font-weight: 800;
+  background: linear-gradient(135deg, var(--journey-sand), var(--journey-gold) 60%, var(--journey-coral));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  line-height: 1; margin-bottom: 6px;
+}
+.result-score-label { font-size: 11px; color: var(--text-secondary); letter-spacing: 2px; margin-bottom: 14px; }
+.result-stats {
+  font-size: 13px; color: var(--text-secondary); margin-bottom: 20px; line-height: 1.9;
+  background: rgba(255,255,255,0.04); border-radius: 12px; padding: 10px 12px;
+}
+.result-stats b { color: var(--journey-sand); font-weight: 700; }
 .result-buttons {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  position: relative; z-index: 1;
 }
 
 /* ============ 打卡日历 Calendar ============ */
