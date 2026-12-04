@@ -79,6 +79,12 @@
     _mountains(ctx, w, h, pal.mountain);
     ctx.restore();
 
+    // 3.5 卡通都市天际线（中景剪影，随关卡主题变化；保留神州地理主题，不照搬任何 IP 地标）
+    ctx.save();
+    ctx.translate(0, horizonShift);
+    _citySkyline(ctx, w, h, level, (opt.scrollX || 0) * 0.16 * speedMul, t, combo);
+    ctx.restore();
+
     // 4. 云朵（速度随运动强度变化）
     const cloudOffset = (opt.scrollX || 0) * 0.1 * speedMul;
     for (let i = 0; i < 5; i++) {
@@ -201,6 +207,83 @@
       ctx.lineTo(x, y);
     }
     ctx.lineTo(w, h * 0.8); ctx.lineTo(0, h * 0.8); ctx.closePath(); ctx.fill();
+  }
+
+  /** 卡通都市天际线剪影 —— 中景层
+   *  通用「神州巡游都市」意象：高低错落的楼群 + 发光窗 + 霓虹顶。
+   *  按关卡主题色着色，保留神州地理辨识度；不照搬任何动画 IP 的具体地标。
+   *  确定性伪随机（sin 哈希）保证建筑形状固定、滚动时不闪烁。
+   */
+  function _citySkyline(ctx, w, h, level, scrollX, t, combo) {
+    const neon = (level && level.bgColor) || '#3b82f6';
+    const baseY = h * 0.67;               // 建筑基线（地平线附近）
+    const layers = [
+      { depth: 0.35, alpha: 0.18, hMin: 0.04, hRand: 0.06, wBase: 42, gap: 22 }, // 远景淡
+      { depth: 0.65, alpha: 0.34, hMin: 0.06, hRand: 0.10, wBase: 50, gap: 26 }, // 中景
+      { depth: 1.0,  alpha: 0.58, hMin: 0.07, hRand: 0.16, wBase: 58, gap: 30 }, // 近景深（高度差更大）
+    ];
+    // 连击越高窗户越亮
+    const winGlow = Math.min(1, 0.45 + (combo || 0) * 0.08);
+
+    ctx.save();
+    layers.forEach((L, li) => {
+      const off = scrollX * L.depth;
+      const span = L.wBase + L.gap;
+      const n = Math.ceil(w / span) + 3;
+      const startIdx = Math.floor(off / span);
+      const frac = ((off % span) + span) % span;
+
+      for (let k = -1; k <= n; k++) {
+        const idx = startIdx + k;
+        // 确定性伪随机：同一 idx 永远得到同样的建筑
+        const rnd = (seed) => { const v = Math.sin(idx * 12.9898 + seed * 78.233 + li * 37.7) * 43758.5453; return v - Math.floor(v); };
+        const bw = L.wBase * (0.72 + rnd(1) * 0.5);
+        // 约 1/4 建筑取矮值，拉开天际线层次（避免齐平似城墙）
+        const hFactor = rnd(5) < 0.28 ? 0.45 : 1;
+        const bh = h * (L.hMin + rnd(2) * L.hRand) * hFactor;
+        const x = k * span - frac - bw / 2;
+        const top = baseY - bh;
+
+        // 楼体剪影
+        ctx.globalAlpha = L.alpha;
+        ctx.fillStyle = li === 2 ? '#12203a' : li === 1 ? '#1b2c4a' : '#2a3d5e';
+        ctx.fillRect(x, top, bw, bh);
+
+        // 屋顶造型（尖顶/圆顶/平顶，确定性）
+        const roof = rnd(3);
+        if (roof > 0.78) {
+          ctx.beginPath();
+          ctx.moveTo(x - 2, top); ctx.lineTo(x + bw / 2, top - bh * 0.22); ctx.lineTo(x + bw + 2, top);
+          ctx.closePath(); ctx.fill();
+        } else if (roof > 0.58) {
+          ctx.beginPath();
+          ctx.arc(x + bw / 2, top, bw / 2, Math.PI, 0);
+          ctx.fill();
+        }
+
+        // 发光窗户（近景才画，避免过密）
+        if (li === 2) {
+          ctx.globalAlpha = winGlow;
+          const cols = Math.max(2, Math.floor(bw / 12));
+          const rows = Math.max(1, Math.floor(bh / 18));
+          for (let c = 0; c < cols; c++) {
+            for (let rr = 0; rr < rows; rr++) {
+              const lit = rnd(4 + c * 0.7 + rr * 1.3);
+              if (lit < 0.42) continue; // 部分窗户不亮
+              ctx.fillStyle = lit > 0.82 ? neon : 'rgba(255,214,140,0.85)';
+              ctx.fillRect(x + 5 + c * 12, top + 8 + rr * 18, 4, 6);
+            }
+          }
+          // 楼顶霓虹灯带
+          if (rnd(9) > 0.6) {
+            ctx.globalAlpha = winGlow * 0.9;
+            ctx.fillStyle = neon;
+            ctx.fillRect(x + 2, top - 2, bw - 4, 2.5);
+          }
+        }
+      }
+    });
+    ctx.restore();
   }
 
   /** 云朵 */
