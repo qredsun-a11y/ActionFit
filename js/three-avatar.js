@@ -31,11 +31,11 @@
   };
 
   // 关节连接（骨骼）
+  // 🔧 方案A（2026-12-05）：移除肩横杆/髋横杆/两根躯干骨这 4 根「内部骨」。
+  // 躯干由 _body 椭球渲染，头由独立 head Group 渲染，这 4 根本就是多余的连线。
+  // 近距离时骨架被放大，它们裸露成横杆/竖杆，把兔子框成「木架」（真机确认）。
+  // 只保留 8 根四肢骨。NOSE→SHOULDER 两根颈骨此前已移除（头顶倒三角根因）。
   const BONES = [
-    ['LEFT_SHOULDER', 'RIGHT_SHOULDER'],   // 肩
-    ['LEFT_HIP', 'RIGHT_HIP'],             // 髋
-    ['LEFT_SHOULDER', 'LEFT_HIP'],         // 左躯干
-    ['RIGHT_SHOULDER', 'RIGHT_HIP'],       // 右躯干
     ['LEFT_SHOULDER', 'LEFT_ELBOW'],       // 左上臂
     ['LEFT_ELBOW', 'LEFT_WRIST'],          // 左前臂
     ['RIGHT_SHOULDER', 'RIGHT_ELBOW'],     // 右上臂
@@ -44,9 +44,6 @@
     ['LEFT_KNEE', 'LEFT_ANKLE'],           // 左小腿
     ['RIGHT_HIP', 'RIGHT_KNEE'],           // 右大腿
     ['RIGHT_KNEE', 'RIGHT_ANKLE'],         // 右小腿
-    // 🔧 移除 NOSE→SHOULDER 两根「颈骨」：头由独立 head Group 渲染，颈骨纯属多余。
-    // 真机上 nose landmark 相对肩位置偏低/偏移时，这两根骨会从鼻尖斜拉到两肩，
-    // 在头顶画出一个深蓝倒三角，把头整个框住 → 兔子严重扭曲（2026-12-04 真机确认）。
   ];
 
   const Avatar3D = {
@@ -452,6 +449,10 @@
       const hlq = p.LEFT_HIP, hrq = p.RIGHT_HIP, slq = p.LEFT_SHOULDER, srq = p.RIGHT_SHOULDER;
       const torsoH = (hlq && hrq && slq && srq)
         ? Math.abs((slq[1] + srq[1]) / 2 - (hlq[1] + hrq[1]) / 2) : 0;
+      // 🔧 方案A：统一骨架尺度标尺。玩家靠近摄像头 → 归一化躯干高变大 → grow 变大，
+      // 头/四肢圆柱/关节球按 grow 等比放大，消除「头小身宽像木架」。
+      // 只放大不缩小（下限 1）：远距离 grow=1，完全保持用户定档的 0.9 头比例，零回归。
+      const grow = torsoH > 0 ? Math.max(1, Math.min(1.5, torsoH / 0.98)) : 1;
       // 关节球坐标范围基准（躯干中点 + 合理半径），异常跳变的关节球直接隐藏
       let jcx = 0, jcy = 0, jr = 3;
       if (torsoH > 0) {
@@ -467,6 +468,8 @@
         }
         J[k].visible = true;
         J[k].position.set(v[0], v[1], v[2]);
+        // 🔧 方案A：关节球随骨架尺度等比放大，近距离不再显得头小关节细
+        J[k].scale.setScalar(grow);
       });
 
       // 骨骼：定位到起点，朝向终点，长度按比例缩放
@@ -485,7 +488,9 @@
         if (len > maxBone || len < 0.01) { mesh.visible = false; return; }
         mesh.visible = true;
         mesh.position.set(pa[0], pa[1], pa[2]);
-        mesh.scale.set(1, len, 1);
+        // 🔧 方案A：半径随骨架尺度放大（x/z=y 保持圆柱截面等比），近距离不再细如木棍。
+        // y 仍是骨长，由 len 独立控制，不受 grow 影响。
+        mesh.scale.set(grow, len, grow);
         mesh.quaternion.setFromUnitVectors(
           new THREE.Vector3(0, 1, 0),
           new THREE.Vector3(dx / len, dy / len, dz / len)
@@ -498,9 +503,12 @@
       // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
       if (sl && sr) {
         const neckX = (sl[0] + sr[0]) / 2;
-        // 🔧 头位上移：头 Group 底部要落在肩关节上方，肩/上臂根部才不会被头盖住。
-        // 0.34 是基于头颅半宽 0.27*0.76≈0.205 的补偿，确保肩关节完整露出。
-        const neckY = Math.max(sl[1], sr[1]) + 0.34;
+        // 🔧 方案A：头随骨架尺度等比放大（0.9 × grow）。近距离玩家躯干被放大时，
+        // 头若固定 0.9 就会显得「头小身宽像木架」；远距离 grow=1 仍是定档 0.9，零回归。
+        this._head.scale.setScalar(0.9 * grow);
+        // 🔧 头位上移：头 Group 底部落在肩关节上方，肩/上臂根部不被头盖住。
+        // 补偿量随 grow 等比放大，头放大后下巴才不会下压盖住肩关节。
+        const neckY = Math.max(sl[1], sr[1]) + 0.34 * grow;
         const neckZ = ((sl[2] || 0) + (sr[2] || 0)) / 2;
         this._head.position.set(neckX, neckY, neckZ);
         // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
@@ -523,8 +531,11 @@
         const cz = (sl[2] + sr[2] + hl[2] + hr[2]) / 4;
         // 🔧 均匀缩放：旧版 x/y 分别按肩宽/躯干高拉伸（1.26/1.88）造成木桶。
         // 身体模型基准高约 0.98，按躯干高度等比缩放并钳制范围，保持正常体态。
+        // 🔧 方案A：上限 1.35→1.5，与四肢/头的 grow 上限同步。近距离四肢已放大到
+        // 1.4x，躯干若仍卡在 1.35 就盖不住肩关节，手臂根部裸露成"悬空木棍"。
+        // 远距离 s<1 时走下限 0.6，不受影响 → 定档外观零回归。
         const torsoH = Math.abs(shoulderMidY - hipMidY);
-        const s = Math.max(0.6, Math.min(1.35, torsoH / 0.98));
+        const s = Math.max(0.6, Math.min(1.5, torsoH / 0.98));
         this._body.position.set(cx, cy, cz);
         this._body.scale.set(s, s, s);
       }
