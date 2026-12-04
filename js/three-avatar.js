@@ -60,6 +60,7 @@
     _body: null,
     _glow: null,
     _lastLandmarks: null,
+    _lostFrames: 0,        // 连续骨架丢失帧数（避免偶发低可见度抖动触发回退）
     _enabled: false,
     _w: 0,
     _h: 0,
@@ -349,18 +350,45 @@
       this._applyDefaultPose();
     },
 
-    /** 无骨架数据时的默认站姿 */
-    _applyDefaultPose() {
-      const p = {
-        NOSE: [0, 1.72, 0],
-        LEFT_SHOULDER: [-0.28, 1.38, 0], RIGHT_SHOULDER: [0.28, 1.38, 0],
-        LEFT_ELBOW: [-0.36, 1.0, 0], RIGHT_ELBOW: [0.36, 1.0, 0],
-        LEFT_WRIST: [-0.4, 0.65, 0], RIGHT_WRIST: [0.4, 0.65, 0],
-        LEFT_HIP: [-0.16, 0.72, 0], RIGHT_HIP: [0.16, 0.72, 0],
-        LEFT_KNEE: [-0.18, 0.36, 0], RIGHT_KNEE: [0.18, 0.36, 0],
-        LEFT_ANKLE: [-0.2, 0.02, 0], RIGHT_ANKLE: [0.2, 0.02, 0],
+    /** 坐标映射常量：真实骨架与默认站姿必须共用，杜绝坐标系漂移导致四肢蜘蛛化 */
+    _MAP: { SCALE: 3.4, ANCHOR_X: 0.5, ANCHOR_Y: 0.88, GROUND_Y: -0.62 },
+
+    /** 归一化 landmarks → 3D 关节坐标（唯一的映射入口）
+     *  🔧 修复：旧版默认站姿硬编码了另一套坐标，与这里的映射不兼容，
+     *  骨架丢失时两套坐标混用 → 骨骼错乱成蜘蛛状。现在真实骨架与默认站姿
+     *  都走这个函数，坐标系永远一致。
+     */
+    _lmToPoints(lm, ok) {
+      const M = this._MAP;
+      const to3D = (idx) => {
+        const q = lm[idx];
+        if (!q || (ok && !ok(idx))) return null;
+        // z：MediaPipe 相对深度，轻微前后倾
+        const z = -(q.z || 0) * M.SCALE * 0.35;
+        return [
+          (q.x - M.ANCHOR_X) * M.SCALE,
+          (M.ANCHOR_Y - q.y) * M.SCALE + M.GROUND_Y,
+          z,
+        ];
       };
-      this._applyPoints(p);
+      const p = {};
+      Object.keys(L).forEach(k => { p[k] = to3D(L[k]); });
+      return p;
+    },
+
+    /** 无骨架数据时的默认站姿 —— 用归一化 landmarks 走同一套映射 */
+    _applyDefaultPose() {
+      // 典型站立姿态的 MediaPipe 归一化坐标（x 右为正、y 下为正）
+      const stand = [];
+      const put = (i, x, y) => { stand[i] = { x, y, z: 0, visibility: 1 }; };
+      put(L.NOSE, 0.5, 0.30);
+      put(L.LEFT_SHOULDER, 0.44, 0.36); put(L.RIGHT_SHOULDER, 0.56, 0.36);
+      put(L.LEFT_ELBOW, 0.42, 0.48);   put(L.RIGHT_ELBOW, 0.58, 0.48);
+      put(L.LEFT_WRIST, 0.41, 0.60);   put(L.RIGHT_WRIST, 0.59, 0.60);
+      put(L.LEFT_HIP, 0.46, 0.55);     put(L.RIGHT_HIP, 0.54, 0.55);
+      put(L.LEFT_KNEE, 0.46, 0.70);    put(L.RIGHT_KNEE, 0.54, 0.70);
+      put(L.LEFT_ANKLE, 0.46, 0.86);   put(L.RIGHT_ANKLE, 0.54, 0.86);
+      this._applyPoints(this._lmToPoints(stand));
     },
 
     /** 骨架关键点 → 3D 关节坐标
@@ -373,35 +401,16 @@
       const ok = (i) => lm[i] && lm[i].visibility != null ? lm[i].visibility > 0.4 : !!lm[i];
       const keyOk = [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP].every(ok);
       if (!keyOk) {
-        this._applyDefaultPose();
+        // 🔧 平滑回退：连续丢失超过阈值帧才切默认站姿，偶发低可见度抖动时保持上一帧姿态
+        this._lostFrames = (this._lostFrames || 0) + 1;
+        if (this._lostFrames >= 8) this._applyDefaultPose();
         return;
       }
+      this._lostFrames = 0;
       this._lastLandmarks = lm;
 
-      // 🔧 比例修复：MediaPipe 坐标是相对整幅画面的归一化值（人越远数值跨度越小）。
-      // 旧版用「0.62/肩宽」做尺度，人离摄像头远时肩宽仅 0.12 → scale 飙到 5.18，
-      // 角色暴涨、头顶冲出画面、身体被二次拉伸成木桶、骨骼拉成木棍。
-      // 改用固定尺度：把归一化坐标直接线性映射到 3D，角色在画面里的占比与真人一致，
-      // 远近变化自然反映为角色大小变化，不再被肩宽绑架。
-      const SCALE = 3.4;          // 固定映射尺度：人体高约0.66 → 3D高约2.24（视野4.76，占比合理）
-      const ANCHOR_X = 0.5;       // 画面水平中心
-      const ANCHOR_Y = 0.52;      // 画面垂直锚点（略偏下，给头顶耳朵/帽子留空间）
-      const GROUND_Y = -0.62;     // 脚底在 3D 中的落点（对齐画面跑道，避免角色悬空；略下移给长耳留空间）
-      const anchorVisibleY = 0.88; // 锚点对应的人体归一化 y（约髋部位置）
-      const to3D = (idx) => {
-        const q = lm[idx];
-        if (!q || !ok(idx)) return null;
-        // z：MediaPipe 相对深度，轻微前后倾
-        let z = -(q.z || 0) * SCALE * 0.35;
-        return [
-          (q.x - ANCHOR_X) * SCALE,
-          (anchorVisibleY - q.y) * SCALE + GROUND_Y,
-          z,
-        ];
-      };
-
-      const p = {};
-      Object.keys(L).forEach(k => { p[k] = to3D(L[k]); });
+      // 用统一映射入口（真实骨架与默认站姿共用同一坐标系）
+      const p = this._lmToPoints(lm, ok);
 
       // 关键关节缺失时用对称点或默认值补齐
       const fallback = (k, d) => { if (!p[k]) p[k] = p[d] ? p[d].slice() : [0, 1, 0]; };
