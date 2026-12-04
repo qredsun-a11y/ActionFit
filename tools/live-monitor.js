@@ -99,8 +99,10 @@ const SAMPLE_EXPR = `(() => {
     out.target = seg ? seg.action : '-';
     out.segIndex = g.segmentIndex != null ? g.segmentIndex : '-';
     out.screen = app.currentScreen || '-';
-    // 最后一条命中动作：用于命中提示，避免「采样间隔内动作已切换」造成 none 命中的误判
-    out.lastHit = (g.hits && g.hits.length) ? (g.hits[g.hits.length - 1].action || '-') : '-';
+    // 最后一条「有效命中」动作：hits 同时记录 ok:false 的不匹配动作，
+    // 必须过滤 ok 才能拿到真正触发得分增长的动作，否则命中提示会误显示为 none
+    const okHits = (g.hits || []).filter(h => h.ok);
+    out.lastHit = okHits.length ? (okHits[okHits.length - 1].action || '-') : '-';
   } catch (e) { out.error = String(e); }
   return out;
 })()`;
