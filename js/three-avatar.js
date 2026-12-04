@@ -142,6 +142,10 @@
         const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 10, 8);
         const mat = isFoot ? khaki : fur;
         const m = new THREE.Mesh(geo, mat);
+        // 🔧 肩/髋 4 个「核心关节球」本就该藏在制服椭球内。近距离按 grow 放大后
+        // 会从肩膀斜坡露出，形成"手臂根部悬空圆球"（真机 near-live 确认）。标记后在
+        // _applyPoints 里恒隐藏；四肢关节球（肘/腕/膝/踝）保留。
+        m.userData.isCore = isCore;
         joints[k] = m;
         root.add(m);
       });
@@ -458,7 +462,8 @@
       if (torsoH > 0) {
         jcx = (hlq[0] + hrq[0] + slq[0] + srq[0]) / 4;
         jcy = (hlq[1] + hrq[1] + slq[1] + srq[1]) / 4;
-        jr = Math.max(1.6, torsoH * 1.7);
+        // 🔧 方案A回归修复：范围随 grow 放宽，近距离正常四肢关节不再被误判隐藏
+        jr = Math.max(1.6, torsoH * 2.2 * grow);
       }
       Object.keys(L).forEach(k => {
         const v = p[k];
@@ -466,6 +471,9 @@
         if (Math.abs(v[0] - jcx) > jr || Math.abs(v[1] - jcy) > jr) {
           J[k].visible = false; return;
         }
+        // 🔧 核心关节球（肩/髋）恒隐藏：藏在制服椭球内，避免近距放大后裸露成悬空圆球。
+        // 手臂/腿圆柱仍以这些关节为起点，只是不再画出球体，根部自然接进制服。
+        if (J[k].userData.isCore) { J[k].visible = false; return; }
         J[k].visible = true;
         J[k].position.set(v[0], v[1], v[2]);
         // 🔧 方案A：关节球随骨架尺度等比放大，近距离不再显得头小关节细
@@ -475,9 +483,12 @@
       // 骨骼：定位到起点，朝向终点，长度按比例缩放
       // 🔧 蛛化兜底：以躯干高为标尺，单条骨骼超过合理上限即视为异常跳变并隐藏，
       // 宁可缺一段肢体，也不让错误坐标拉出横跨画面的长条。
+      // 🔧 方案A回归修复：骨长阈值必须随 grow 一起放大。近距离人体骨骼坐标变大，
+      // 旧阈值 torsoH×1.25 会把正常长腿(髋→膝→踝)误判为蜘蛛条隐藏 → 只剩一条腿。
+      // 乘上 grow 后，近距离阈值同比例放宽；真正的蜘蛛化异常跳变仍远超阈值被拦。
       let maxBone = 2.2; // 默认上限（3D 单位）
       if (torsoH > 0) {
-        maxBone = Math.max(0.9, Math.min(2.2, torsoH * 1.25));
+        maxBone = Math.max(0.9, Math.min(3.0, torsoH * 1.8 * grow));
       }
       this._boneMeshes.forEach(mesh => {
         const [a, b] = mesh.userData.pair;
