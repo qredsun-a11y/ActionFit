@@ -132,7 +132,7 @@
         const isCore = k === 'LEFT_HIP' || k === 'RIGHT_HIP' ||
                        k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER';
         const isFoot = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0;
-        const geo = new THREE.SphereGeometry(isCore ? 0.075 : 0.06, 10, 8);
+        const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 10, 8);
         const mat = isFoot ? khaki : fur;
         const m = new THREE.Mesh(geo, mat);
         joints[k] = m;
@@ -146,7 +146,7 @@
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
         const color = isLeg ? 0x8b7355 : isArm ? 0xd2a679 : 0x5d7c4a;
-        const geo = new THREE.CylinderGeometry(0.055, 0.055, 1, 8);
+        const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 8);
         geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
         const mat = new THREE.MeshLambertMaterial({ color });
         const m = new THREE.Mesh(geo, mat);
@@ -200,28 +200,28 @@
       [-1, 1].forEach(s => {
         const ear = new THREE.Group();
         const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), fur);
-        outer.scale.set(0.75, 3.4, 0.6);
+        outer.scale.set(0.8, 4.2, 0.6);
         ear.add(outer);
         const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), earIn);
-        inner.scale.set(0.7, 3.1, 0.45);
+        inner.scale.set(0.7, 3.8, 0.45);
         inner.position.set(0, 0.01, 0.045);
         ear.add(inner);
-        ear.position.set(0.15 * s, 0.36, -0.03);
-        ear.rotation.z = -0.20 * s;
+        ear.position.set(0.22 * s, 0.48, 0.12);
+        ear.rotation.z = -0.24 * s;
         ear.userData.side = s;
         head.add(ear);
         this._ears.push(ear);
       });
 
       // 稻草宽檐帽（压在耳根，田园标志）
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.028, 18), straw);
-      brim.position.y = 0.20;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.028, 18), straw);
+      brim.position.y = 0.16;
       head.add(brim);
       const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.17, 14), straw);
-      crown.position.y = 0.30;
+      crown.position.y = 0.25;
       head.add(crown);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.04, 14), strawBd);
-      band.position.y = 0.235;
+      band.position.y = 0.19;
       head.add(band);
 
       root.add(head);
@@ -230,12 +230,15 @@
       const body = new THREE.Group();
       this._body = body;
 
-      const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.56, 0.32), moss);
-      shirt.position.y = 0.16;
+      // 🔧 躯干改圆润椭球（原硬边 Box 在骨架尺度下像木桶背心）
+      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), moss);
+      shirt.scale.set(1, 0.85, 0.62);
+      shirt.position.y = 0.14;
       body.add(shirt);
 
-      const pants = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.34), khaki);
-      pants.position.y = -0.23;
+      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), khaki);
+      pants.scale.set(1, 0.72, 0.62);
+      pants.position.y = -0.2;
       body.add(pants);
 
       // 背带（两条）
@@ -314,25 +317,24 @@
       }
       this._lastLandmarks = lm;
 
-      // 锚点：髋中点
-      const hipMid = {
-        x: (lm[L.LEFT_HIP].x + lm[L.RIGHT_HIP].x) / 2,
-        y: (lm[L.LEFT_HIP].y + lm[L.RIGHT_HIP].y) / 2,
-      };
-      // 尺度：肩宽（像素比例）→ 3D 单位 0.62
-      const shoulderDx = lm[L.RIGHT_SHOULDER].x - lm[L.LEFT_SHOULDER].x;
-      const shoulderDy = lm[L.RIGHT_SHOULDER].y - lm[L.LEFT_SHOULDER].y;
-      const shoulderW = Math.max(0.01, Math.sqrt(shoulderDx * shoulderDx + shoulderDy * shoulderDy));
-      const scale = 0.62 / shoulderW;
-      // 屏幕 y 向下 → 3D y 向上
+      // 🔧 比例修复：MediaPipe 坐标是相对整幅画面的归一化值（人越远数值跨度越小）。
+      // 旧版用「0.62/肩宽」做尺度，人离摄像头远时肩宽仅 0.12 → scale 飙到 5.18，
+      // 角色暴涨、头顶冲出画面、身体被二次拉伸成木桶、骨骼拉成木棍。
+      // 改用固定尺度：把归一化坐标直接线性映射到 3D，角色在画面里的占比与真人一致，
+      // 远近变化自然反映为角色大小变化，不再被肩宽绑架。
+      const SCALE = 3.4;          // 固定映射尺度：人体高约0.66 → 3D高约2.24（视野4.76，占比合理）
+      const ANCHOR_X = 0.5;       // 画面水平中心
+      const ANCHOR_Y = 0.52;      // 画面垂直锚点（略偏下，给头顶耳朵/帽子留空间）
+      const GROUND_Y = -0.62;     // 脚底在 3D 中的落点（对齐画面跑道，避免角色悬空；略下移给长耳留空间）
+      const anchorVisibleY = 0.88; // 锚点对应的人体归一化 y（约髋部位置）
       const to3D = (idx) => {
         const q = lm[idx];
         if (!q || !ok(idx)) return null;
-        // 深度：MediaPipe z 为相对值，缩小后做轻微前后倾
-        let z = -(q.z || 0) * scale * 0.35;
+        // z：MediaPipe 相对深度，轻微前后倾
+        let z = -(q.z || 0) * SCALE * 0.35;
         return [
-          (q.x - hipMid.x) * scale,
-          (hipMid.y - q.y) * scale + 0.72,
+          (q.x - ANCHOR_X) * SCALE,
+          (anchorVisibleY - q.y) * SCALE + GROUND_Y,
           z,
         ];
       };
@@ -386,30 +388,37 @@
 
       // 头 / 躯干
       const sl = p.LEFT_SHOULDER, sr = p.RIGHT_SHOULDER;
-      if (p.NOSE) {
-        this._head.position.set(p.NOSE[0], p.NOSE[1], p.NOSE[2]);
+      // 🔧 头放在「颈点」（两肩中点上方）而非鼻尖：鼻尖在 anchors 换算后位置偏高，
+      // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
+      if (sl && sr) {
+        const neckX = (sl[0] + sr[0]) / 2;
+        const neckY = Math.max(sl[1], sr[1]) + 0.06;
+        const neckZ = ((sl[2] || 0) + (sr[2] || 0)) / 2;
+        this._head.position.set(neckX, neckY, neckZ);
         // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
-        if (sl && sr) {
-          const tilt = Math.atan2(sr[1] - sl[1], sr[0] - sl[0]);
-          this._head.rotation.z = tilt * 0.35;
-          // 耳朵惯性：侧倾时反向摆一点，跳跃时上扬
-          if (this._ears) {
-            this._ears.forEach((ear, i) => {
-              const side = ear.userData.side || (i === 0 ? -1 : 1);
-              ear.rotation.z = -0.20 * side - tilt * 0.5;
-            });
-          }
+        const tilt = Math.atan2(sr[1] - sl[1], sr[0] - sl[0]);
+        this._head.rotation.z = tilt * 0.35;
+        // 耳朵惯性：侧倾时反向摆一点，跳跃时上扬
+        if (this._ears) {
+          this._ears.forEach((ear, i) => {
+            const side = ear.userData.side || (i === 0 ? -1 : 1);
+            ear.rotation.z = -0.20 * side - tilt * 0.5;
+          });
         }
       }
       const hl = p.LEFT_HIP, hr = p.RIGHT_HIP;
       if (sl && sr && hl && hr) {
+        const shoulderMidY = (sl[1] + sr[1]) / 2;
+        const hipMidY = (hl[1] + hr[1]) / 2;
         const cx = (sl[0] + sr[0] + hl[0] + hr[0]) / 4;
-        const cy = (sl[1] + sr[1] + hl[1] + hr[1]) / 4;
+        const cy = (shoulderMidY + hipMidY) / 2;
         const cz = (sl[2] + sr[2] + hl[2] + hr[2]) / 4;
-        const w = Math.abs(sr[0] - sl[0]) + 0.16;
-        const hgt = Math.abs((sl[1] + sr[1]) / 2 - (hl[1] + hr[1]) / 2) + 0.18;
+        // 🔧 均匀缩放：旧版 x/y 分别按肩宽/躯干高拉伸（1.26/1.88）造成木桶。
+        // 身体模型基准高约 0.98，按躯干高度等比缩放并钳制范围，保持正常体态。
+        const torsoH = Math.abs(shoulderMidY - hipMidY);
+        const s = Math.max(0.6, Math.min(1.35, torsoH / 0.98));
         this._body.position.set(cx, cy, cz);
-        this._body.scale.set(w / 0.62, hgt / 0.78, 1);
+        this._body.scale.set(s, s, s);
       }
     },
 
