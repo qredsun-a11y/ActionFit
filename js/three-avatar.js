@@ -44,8 +44,9 @@
     ['LEFT_KNEE', 'LEFT_ANKLE'],           // 左小腿
     ['RIGHT_HIP', 'RIGHT_KNEE'],           // 右大腿
     ['RIGHT_KNEE', 'RIGHT_ANKLE'],         // 右小腿
-    ['NOSE', 'LEFT_SHOULDER'],             // 颈左
-    ['NOSE', 'RIGHT_SHOULDER'],            // 颈右
+    // 🔧 移除 NOSE→SHOULDER 两根「颈骨」：头由独立 head Group 渲染，颈骨纯属多余。
+    // 真机上 nose landmark 相对肩位置偏低/偏移时，这两根骨会从鼻尖斜拉到两肩，
+    // 在头顶画出一个深蓝倒三角，把头整个框住 → 兔子严重扭曲（2026-12-04 真机确认）。
   ];
 
   const Avatar3D = {
@@ -168,10 +169,10 @@
       // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
       const head = new THREE.Group();
       this._head = head;
-      // 🔧 头部整体等比缩小到 0.76：原头颅半宽 0.28 > 肩关节 x≈±0.204，
-      // 帽檐(0.3)+耳朵更宽，把肩整个埋住 → 手臂视觉上像从脸侧长出。
-      // 等比缩放保持五官/帽/耳比例不变，配合 _applyPoints 里上移头位让肩露出。
-      head.scale.set(0.76, 0.76, 0.76);
+      // 🔧 头部整体等比缩放到 0.9：兼顾 headless 小肩宽与真人大肩宽（0.30）。
+      // 0.76 在真机上头太小、被宽躯干挤得不成比例；0.9 配合移除颈骨后头完整露出。
+      // 等比缩放保持五官/帽/耳比例不变。
+      head.scale.set(0.9, 0.9, 0.9);
 
       // 头颅（略宽，偏方下颌 → 男性化）
       const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), fur);
@@ -258,15 +259,18 @@
       const body = new THREE.Group();
       this._body = body;
 
-      // 制服上衣（圆润椭球，保持上一轮修复的比例）
+      // 制服上衣（圆润椭球）
+      // 🔧 横向放宽到 1.5：真人肩宽归一化约 0.30（headless 假骨架仅 0.12），
+      // 映射后肩关节 x≈±0.66，原躯干宽 0.9 盖不住 → 肩关节/骨骼裸露成倒三角。
+      // 1.5x 后躯干宽约 1.08，覆盖真人大肩宽，肩部落在制服内。
       const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), uniform);
-      shirt.scale.set(1, 0.85, 0.62);
+      shirt.scale.set(1.5, 0.85, 0.62);
       shirt.position.y = 0.14;
       body.add(shirt);
 
       // 制服裤子（更深藏青）
       const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), uniform2);
-      pants.scale.set(1, 0.72, 0.62);
+      pants.scale.set(1.5, 0.72, 0.62);
       pants.position.y = -0.2;
       body.add(pants);
 
