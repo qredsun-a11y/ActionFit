@@ -168,6 +168,10 @@
       // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
       const head = new THREE.Group();
       this._head = head;
+      // 🔧 头部整体等比缩小到 0.76：原头颅半宽 0.28 > 肩关节 x≈±0.204，
+      // 帽檐(0.3)+耳朵更宽，把肩整个埋住 → 手臂视觉上像从脸侧长出。
+      // 等比缩放保持五官/帽/耳比例不变，配合 _applyPoints 里上移头位让肩露出。
+      head.scale.set(0.76, 0.76, 0.76);
 
       // 头颅（略宽，偏方下颌 → 男性化）
       const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), fur);
@@ -413,16 +417,22 @@
       const p = this._lmToPoints(lm, ok);
 
       // 关键关节缺失时用对称点或默认值补齐
+      //
+      // 🔧 下蹲蜘蛛化修复：旧版各自独立 fallback，当下蹲时膝/肘可见度掉到 0.4 以下，
+      // p.KNEE 被替成髋点，但 p.ANKLE 仍是真实低位的踝 → 「假膝连真踝」被拉成
+      // 横跨画面的超长腿（手臂同理）。改为「链式」：中间关节缺失时，把远端关节
+      // 一并拉回同一个近端点，宁可短一截，也不产生蜘蛛状长条。
       const fallback = (k, d) => { if (!p[k]) p[k] = p[d] ? p[d].slice() : [0, 1, 0]; };
+      // 链式：中间关节缺失 → 远端也跟到同一近端，骨骼长度为 0，不会拉长
+      const chain = (mid, end, root) => {
+        if (!p[mid]) { p[mid] = p[root] ? p[root].slice() : [0, 1, 0]; }
+        if (!p[end] || !p[mid]) p[end] = p[mid].slice();
+      };
       fallback('NOSE', 'LEFT_SHOULDER');
-      fallback('LEFT_ELBOW', 'LEFT_SHOULDER');
-      fallback('RIGHT_ELBOW', 'RIGHT_SHOULDER');
-      fallback('LEFT_WRIST', 'LEFT_ELBOW');
-      fallback('RIGHT_WRIST', 'RIGHT_ELBOW');
-      fallback('LEFT_KNEE', 'LEFT_HIP');
-      fallback('RIGHT_KNEE', 'RIGHT_HIP');
-      fallback('LEFT_ANKLE', 'LEFT_KNEE');
-      fallback('RIGHT_ANKLE', 'RIGHT_KNEE');
+      chain('LEFT_ELBOW', 'LEFT_WRIST', 'LEFT_SHOULDER');
+      chain('RIGHT_ELBOW', 'RIGHT_WRIST', 'RIGHT_SHOULDER');
+      chain('LEFT_KNEE', 'LEFT_ANKLE', 'LEFT_HIP');
+      chain('RIGHT_KNEE', 'RIGHT_ANKLE', 'RIGHT_HIP');
       if (!p.NOSE || p.NOSE[1] < p.LEFT_SHOULDER[1]) {
         p.NOSE = [p.LEFT_SHOULDER[0] * 0.5 + p.RIGHT_SHOULDER[0] * 0.5,
                   p.LEFT_SHOULDER[1] + 0.34, 0];
@@ -434,20 +444,42 @@
     /** 把关节坐标写入 Three.js 对象 */
     _applyPoints(p) {
       const J = this._joints;
+      // 躯干四基准点 + 躯干高：关节球/骨骼异常钳制的共同标尺
+      const hlq = p.LEFT_HIP, hrq = p.RIGHT_HIP, slq = p.LEFT_SHOULDER, srq = p.RIGHT_SHOULDER;
+      const torsoH = (hlq && hrq && slq && srq)
+        ? Math.abs((slq[1] + srq[1]) / 2 - (hlq[1] + hrq[1]) / 2) : 0;
+      // 关节球坐标范围基准（躯干中点 + 合理半径），异常跳变的关节球直接隐藏
+      let jcx = 0, jcy = 0, jr = 3;
+      if (torsoH > 0) {
+        jcx = (hlq[0] + hrq[0] + slq[0] + srq[0]) / 4;
+        jcy = (hlq[1] + hrq[1] + slq[1] + srq[1]) / 4;
+        jr = Math.max(1.6, torsoH * 1.7);
+      }
       Object.keys(L).forEach(k => {
         const v = p[k];
         if (!v || !J[k]) return;
+        if (Math.abs(v[0] - jcx) > jr || Math.abs(v[1] - jcy) > jr) {
+          J[k].visible = false; return;
+        }
+        J[k].visible = true;
         J[k].position.set(v[0], v[1], v[2]);
       });
 
       // 骨骼：定位到起点，朝向终点，长度按比例缩放
+      // 🔧 蛛化兜底：以躯干高为标尺，单条骨骼超过合理上限即视为异常跳变并隐藏，
+      // 宁可缺一段肢体，也不让错误坐标拉出横跨画面的长条。
+      let maxBone = 2.2; // 默认上限（3D 单位）
+      if (torsoH > 0) {
+        maxBone = Math.max(0.9, Math.min(2.2, torsoH * 1.25));
+      }
       this._boneMeshes.forEach(mesh => {
         const [a, b] = mesh.userData.pair;
         const pa = p[a], pb = p[b];
         if (!pa || !pb) { mesh.visible = false; return; }
-        mesh.visible = true;
         const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
-        const len = Math.max(0.01, Math.sqrt(dx * dx + dy * dy + dz * dz));
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len > maxBone || len < 0.01) { mesh.visible = false; return; }
+        mesh.visible = true;
         mesh.position.set(pa[0], pa[1], pa[2]);
         mesh.scale.set(1, len, 1);
         mesh.quaternion.setFromUnitVectors(
@@ -462,7 +494,9 @@
       // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
       if (sl && sr) {
         const neckX = (sl[0] + sr[0]) / 2;
-        const neckY = Math.max(sl[1], sr[1]) + 0.06;
+        // 🔧 头位上移：头 Group 底部要落在肩关节上方，肩/上臂根部才不会被头盖住。
+        // 0.34 是基于头颅半宽 0.27*0.76≈0.205 的补偿，确保肩关节完整露出。
+        const neckY = Math.max(sl[1], sr[1]) + 0.34;
         const neckZ = ((sl[2] || 0) + (sr[2] || 0)) / 2;
         this._head.position.set(neckX, neckY, neckZ);
         // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
