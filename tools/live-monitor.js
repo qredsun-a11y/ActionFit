@@ -99,6 +99,8 @@ const SAMPLE_EXPR = `(() => {
     out.target = seg ? seg.action : '-';
     out.segIndex = g.segmentIndex != null ? g.segmentIndex : '-';
     out.screen = app.currentScreen || '-';
+    // 最后一条命中动作：用于命中提示，避免「采样间隔内动作已切换」造成 none 命中的误判
+    out.lastHit = (g.hits && g.hits.length) ? (g.hits[g.hits.length - 1].action || '-') : '-';
   } catch (e) { out.error = String(e); }
   return out;
 })()`;
@@ -151,7 +153,8 @@ async function main() {
     // 命中提示：得分或连击变化
     let hit = '';
     if (lastHit && (s.score !== lastHit.score || s.combo !== lastHit.combo)) {
-      hit = '  ← 命中!';
+      // 打印触发命中的真实动作（采样间隔内 s.action 可能已切换到 none）
+      hit = '  ← 命中!(' + s.lastHit + ')';
     }
     lastHit = { score: s.score, combo: s.combo };
 
