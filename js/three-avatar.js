@@ -1,9 +1,10 @@
 /**
  * three-avatar.js —— WebGL 3D 角色层（骨架实时驱动）
  * ============================================================
- * 角色形象：原创「田园男性兔子」——稻草宽檐帽 + 卡其背带裤 +
- *   暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。只取田园兔通用意象，
- *   刻意规避任何现有动画 IP 的制服/徽章/道具等标志元素。
+ * 角色形象：原创「神州警官兔」——深藏青大檐警帽 + 原创六边形麦穗警徽 +
+ *   藏青制服（翻领/肩章/金扣/腰带）+ 暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。
+ *   只取「兔子警官」通用概念，刻意规避《疯狂动物城》朱迪警官的标志性元素
+ *   （灰紫配色 / 星形警徽 / 录音笔 / 耳斑），做独立原创角色。
  *
  * 设计原则：
  *   - 叠加在现有 Canvas 2D 场景之上，不替换原有画面与游戏逻辑
@@ -104,24 +105,31 @@
       }
     },
 
-    /** 用基础几何体拼装「田园男性兔子」角色
-     *  原创设计：稻草帽 + 卡其背带裤 + 暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。
-     *  刻意规避动画 IP 的警服/警徽/道具等标志元素，只取田园兔的通用意象。
+    /** 用基础几何体拼装原创「神州警官兔」角色
+     *  原创设计：藏青大檐警帽 + 六边形麦穗警徽 + 藏青制服 + 暖沙棕毛 + 长耳门牙 + 胡萝卜胸针。
+     *  刻意规避动画 IP（朱迪警官）的灰紫制服/星形警徽/录音笔/耳斑等标志元素。
      *  关节与骨骼数量、骨架驱动逻辑保持不变。
      */
     _buildAvatar() {
       const root = this._root = new THREE.Group();
       this._scene.add(root);
 
-      // 田园大地色系
-      const fur      = new THREE.MeshLambertMaterial({ color: 0xd2a679 }); // 暖沙棕毛
+      // ===== 原创「神州警官兔」配色 =====
+      // 规避《疯狂动物城》朱迪警官的标志性元素（灰紫制服/星形警徽/录音笔/耳斑），
+      // 采用中国森林公安风格的深藏青 + 橄榄绿 + 金色饰边，做独立原创角色。
+      const fur      = new THREE.MeshLambertMaterial({ color: 0xd2a679 }); // 暖沙棕毛（保留）
       const furLight = new THREE.MeshLambertMaterial({ color: 0xead9c2 }); // 口鼻/肚皮浅毛
       const earIn    = new THREE.MeshLambertMaterial({ color: 0xe8a0a6 }); // 内耳粉
-      const khaki    = new THREE.MeshLambertMaterial({ color: 0x8b7355 }); // 卡其背带裤
-      const moss     = new THREE.MeshLambertMaterial({ color: 0x5d7c4a }); // 苔绿上衣
-      const straw    = new THREE.MeshLambertMaterial({ color: 0xe3c16f }); // 稻草帽
-      const strawBd  = new THREE.MeshLambertMaterial({ color: 0x9a6b3f }); // 帽带
-      const carrot   = new THREE.MeshLambertMaterial({ color: 0xea580c }); // 胡萝卜胸针
+      const uniform  = new THREE.MeshLambertMaterial({ color: 0x1e3a5f }); // 深藏青制服（非灰紫）
+      const uniform2 = new THREE.MeshLambertMaterial({ color: 0x162b47 }); // 深藏青裤/帽（更深）
+      const olive    = new THREE.MeshLambertMaterial({ color: 0x4a5d3a }); // 橄榄绿装饰边
+      const gold     = new THREE.MeshLambertMaterial({ color: 0xe3b64e }); // 金色饰边/纽扣/警徽
+      const badgeBg  = new THREE.MeshLambertMaterial({ color: 0x2d4a6b }); // 警徽底
+      const khaki    = uniform2; // 兼容骨骼/腿部引用
+      const moss     = uniform;  // 兼容躯干引用
+      const straw    = uniform2; // 警帽主体
+      const strawBd  = gold;     // 帽带改金色饰边
+      const carrot   = new THREE.MeshLambertMaterial({ color: 0xea580c }); // 胡萝卜胸针（保留，通用田园符号）
       const leaf     = new THREE.MeshLambertMaterial({ color: 0x4d9f4a }); // 萝卜叶
       const dark     = new THREE.MeshLambertMaterial({ color: 0x2e2a26 }); // 五官深色
 
@@ -145,7 +153,7 @@
                       pair[0].indexOf('ELBOW') >= 0 && pair[1].indexOf('WRIST') >= 0;
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
-        const color = isLeg ? 0x8b7355 : isArm ? 0xd2a679 : 0x5d7c4a;
+        const color = isLeg ? 0x162b47 : isArm ? 0xd2a679 : 0x1e3a5f;
         const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 8);
         geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
         const mat = new THREE.MeshLambertMaterial({ color });
@@ -213,57 +221,110 @@
         this._ears.push(ear);
       });
 
-      // 稻草宽檐帽（压在耳根，田园标志）
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.028, 18), straw);
+      // ===== 原创警官大檐帽（藏青 + 金色帽墙边，非朱迪警帽）=====
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 18), straw);
       brim.position.y = 0.16;
       head.add(brim);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.17, 14), straw);
-      crown.position.y = 0.25;
+      // 帽檐金色包边（警帽标志，田园草帽没有）
+      const brimEdge = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.012, 6, 20), gold);
+      brimEdge.rotation.x = Math.PI / 2;
+      brimEdge.position.y = 0.172;
+      head.add(brimEdge);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.19, 14), straw);
+      crown.position.y = 0.26;
       head.add(crown);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.04, 14), strawBd);
-      band.position.y = 0.19;
+      // 金色帽墙带
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.035, 14), strawBd);
+      band.position.y = 0.185;
       head.add(band);
+      // 帽徽：原创六边形盾（非星形），正面朝前
+      const capBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 6), gold);
+      capBadge.rotation.x = Math.PI / 2;
+      capBadge.position.set(0, 0.27, 0.205);
+      head.add(capBadge);
+      const capBadgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 6), badgeBg);
+      capBadgeCore.rotation.x = Math.PI / 2;
+      capBadgeCore.position.set(0, 0.27, 0.213);
+      head.add(capBadgeCore);
 
       root.add(head);
 
-      // ===== 躯干 Group：苔绿上衣 + 卡其背带裤 =====
+      // ===== 躯干 Group：原创警官制服（深藏青）=====
       const body = new THREE.Group();
       this._body = body;
 
-      // 🔧 躯干改圆润椭球（原硬边 Box 在骨架尺度下像木桶背心）
-      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), moss);
+      // 制服上衣（圆润椭球，保持上一轮修复的比例）
+      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), uniform);
       shirt.scale.set(1, 0.85, 0.62);
       shirt.position.y = 0.14;
       body.add(shirt);
 
-      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), khaki);
+      // 制服裤子（更深藏青）
+      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), uniform2);
       pants.scale.set(1, 0.72, 0.62);
       pants.position.y = -0.2;
       body.add(pants);
 
-      // 背带（两条）
+      // 翻领（橄榄绿，两片斜置）
       [-1, 1].forEach(s => {
-        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.42, 0.025), khaki);
-        strap.position.set(0.17 * s, 0.06, 0.172);
-        body.add(strap);
-        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), straw);
-        btn.position.set(0.17 * s, -0.14, 0.175);
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.03), olive);
+        collar.position.set(0.1 * s, 0.36, 0.14);
+        collar.rotation.z = -0.5 * s;
+        body.add(collar);
+      });
+
+      // 肩章（金色条 + 橄榄底，肩部两侧）
+      [-1, 1].forEach(s => {
+        const epaulet = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.13), olive);
+        epaulet.position.set(0.27 * s, 0.3, 0);
+        body.add(epaulet);
+        const epauletLine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.13), gold);
+        epauletLine.position.set(0.27 * s, 0.328, 0);
+        body.add(epauletLine);
+      });
+
+      // 金色纽扣（中线竖直三颗）
+      [0.26, 0.16, 0.06].forEach(y => {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), gold);
+        btn.position.set(0, y, 0.225);
         body.add(btn);
       });
 
-      // 胡萝卜胸针（田园劳作符号，非动画 IP 道具）
-      const carrotMesh = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 7), carrot);
-      carrotMesh.position.set(-0.19, 0.2, 0.175);
+      // 腰带（金色扣环 + 深色带）
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.075, 14), uniform2);
+      belt.scale.set(1, 1, 0.62);
+      belt.position.y = -0.02;
+      body.add(belt);
+      const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.075, 0.02), gold);
+      beltBuckle.position.set(0, -0.02, 0.225);
+      body.add(beltBuckle);
+
+      // 原创警徽：六边形盾牌 + 中心麦穗点（非朱迪星形徽章），左胸
+      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.015, 6), gold);
+      badge.rotation.x = Math.PI / 2;
+      badge.position.set(-0.2, 0.19, 0.2);
+      body.add(badge);
+      const badgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.017, 6), badgeBg);
+      badgeCore.rotation.x = Math.PI / 2;
+      badgeCore.position.set(-0.2, 0.19, 0.21);
+      body.add(badgeCore);
+      const wheat = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), gold);
+      wheat.position.set(-0.2, 0.19, 0.222);
+      body.add(wheat);
+
+      // 胡萝卜胸针（保留，神州田园符号，非动画 IP 录音笔道具），右胸
+      const carrotMesh = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 7), carrot);
+      carrotMesh.position.set(0.2, 0.19, 0.2);
       carrotMesh.rotation.x = 0.22;
       body.add(carrotMesh);
-      const leafMesh = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.07, 5), leaf);
-      leafMesh.position.set(-0.19, 0.29, 0.175);
+      const leafMesh = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.06, 5), leaf);
+      leafMesh.position.set(0.2, 0.27, 0.2);
       body.add(leafMesh);
 
-      // 浅色肚皮
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), furLight);
-      belly.scale.set(0.9, 1.2, 0.4);
-      belly.position.set(0, -0.1, 0.17);
+      // 浅色肚皮（制服下摆露出的毛）
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), furLight);
+      belly.scale.set(0.9, 1.0, 0.4);
+      belly.position.set(0, -0.06, 0.17);
       body.add(belly);
 
       root.add(body);
