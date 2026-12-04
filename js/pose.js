@@ -63,6 +63,10 @@
       this.stableThresholdMs = 300; // 防抖：稳定 300ms 才确认
       this.onAction = null; // 回调 (actionType, confidence, duration)
       this.onBaselineReady = null;
+      // 🔧 目标动作限定：设置后只判该动作（返回 target 或 NONE），
+      // 避免 8 种动作级联抢占导致 leftrase/rightraise 吞掉其他动作。
+      // 不设置（null）时保持全量识别，兼容其他场景。
+      this.targetAction = null;
 
       // 历史缓冲用于跑步/跳跃等时间序列分析
       this._hipYHistory = []; // 骨盆 y 的最近 10 帧
@@ -86,6 +90,15 @@
       this._jumpCooldown = 0;
       this._runCounter = 0;
       this._walkCounter = 0;
+    }
+
+    /** 设置只判的目标动作；传 null 恢复全量识别 */
+    setTargetAction(action) {
+      if (this.targetAction === action) return;
+      this.targetAction = action || null;
+      // 切换目标时重置防抖状态，避免上一次的动作残留
+      this.currentAction = ACTION.NONE;
+      this.actionStableSince = 0;
     }
 
     /** 每帧喂入 landmarks（镜像后的 {x,y,z,visibility}[]） */
@@ -145,76 +158,80 @@
       console.log('[ActionDetector] 站立基线校准完成', this.baseline);
     }
 
-    /** 核心检测逻辑 */
+    /** 核心检测逻辑
+     *  🔧 目标动作限定：设置 targetAction 后只跑该动作对应分支，返回 target 或 NONE，
+     *  根治 8 种动作级联抢占（上举条件太松吞掉走/伸展）导致的误判。
+     *  时间序列状态（hipYHistory / jumpCooldown）始终无条件更新，
+     *  保证切换到走/跑/跳目标时能立即判定。
+     */
     _detect(lm, ts) {
       const b = this.baseline;
+      const target = this.targetAction;
+      const want = (a) => !target || target === a;
 
       // 几何量
       const midShoulderY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
       const midHipY = (lm[L.LEFT_HIP].y + lm[L.RIGHT_HIP].y) / 2;
       const torsoH = b.torsoHeight;
-      const bodyH = b.bodyHeight;
 
-      // 1. 蹲（最高优先级，因为躯干 y 位置最低）
-      const hipDrop = midHipY - b.hipY; // > 0 表示髋下移（图像 y 增大）→ 蹲
-      if (hipDrop > torsoH * 0.35) {
-        return ACTION.SQUAT;
-      }
-
-      // 2. 双臂上举 / 单臂上举（高优先级）
-      const wristAboveShoulder_L = lm[L.LEFT_WRIST].y < midShoulderY - torsoH * 0.15;
-      const wristAboveShoulder_R = lm[L.RIGHT_WRIST].y < midShoulderY - torsoH * 0.15;
-      if (wristAboveShoulder_L && wristAboveShoulder_R) return ACTION.BOTHRAISE;
-      if (wristAboveShoulder_L) return ACTION.LEFTRASE;
-      if (wristAboveShoulder_R) return ACTION.RIGHTRASE;
-
-      // 3. 手臂水平伸展
-      const wristNearShoulderY_L = Math.abs(lm[L.LEFT_WRIST].y - lm[L.LEFT_SHOULDER].y) < torsoH * 0.25;
-      const wristNearShoulderY_R = Math.abs(lm[L.RIGHT_WRIST].y - lm[L.RIGHT_SHOULDER].y) < torsoH * 0.25;
-      const wristFarFromTorso_L = Math.abs(lm[L.LEFT_WRIST].x - lm[L.LEFT_SHOULDER].x) > torsoH * 0.3;
-      const wristFarFromTorso_R = Math.abs(lm[L.RIGHT_WRIST].x - lm[L.RIGHT_SHOULDER].x) > torsoH * 0.3;
-      if ((wristNearShoulderY_L && wristFarFromTorso_L) ||
-          (wristNearShoulderY_R && wristFarFromTorso_R)) {
-        return ACTION.ARMSTRETCH;
-      }
-
-      // 4. 跳跃 / 走 / 跑：靠骨盆 y 的时间序列变化
+      // ===== 时间序列状态：无条件更新（与 target 无关）=====
       this._hipYHistory.push(midHipY);
       if (this._hipYHistory.length > 10) this._hipYHistory.shift();
-
-      // 4a. 跳跃检测：骨盆 y 先上升（人起跳）后下降（落地）脉冲
       if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
+
+      // 跳跃脉冲量（无论是否目标都消耗冷却，保持状态一致）
+      let jumpFired = false;
       if (this._hipYHistory.length >= 6 && this._jumpCooldown === 0) {
         const rise = this._hipYHistory[0] - this._hipYHistory[3];  // 上升幅度
         const fall = this._hipYHistory[3] - this._hipYHistory[5];  // 下降幅度
         if (rise > torsoH * 0.2 && fall > torsoH * 0.15) {
-          this._jumpCooldown = 30; // 冷却 30 帧
-          return ACTION.JUMP;
+          this._jumpCooldown = 30;
+          jumpFired = true;
         }
       }
 
-      // 4b. 脚踝抬升幅度区分走 vs 跑
-      const ankleLiftL = b.ankleY - lm[L.LEFT_ANKLE].y;  // 当前帧左脚抬升量
-      const ankleLiftR = b.ankleY - lm[L.RIGHT_ANKLE].y;
-      const ankleDiff = Math.abs(ankleLiftL - ankleLiftR); // 双脚交替差
-      const midAnkleLift = (ankleLiftL + ankleLiftR) / 2;
-
-      // 4c. 骨盆 y 方差判断活跃度
+      // 骨盆方差 + 脚踝抬升（走/跑判定基础）
+      let hipVarNorm = 0, midAnkleLift = 0;
       if (this._hipYHistory.length >= 6) {
         const mean = avg(this._hipYHistory);
         let variance = 0;
         for (const v of this._hipYHistory) variance += (v - mean) * (v - mean);
         variance /= this._hipYHistory.length;
-        const hipVarNorm = variance / (torsoH * torsoH); // 归一化
+        hipVarNorm = variance / (torsoH * torsoH);
+      }
+      const ankleLiftL = b.ankleY - lm[L.LEFT_ANKLE].y;  // 当前帧左脚抬升量
+      const ankleLiftR = b.ankleY - lm[L.RIGHT_ANKLE].y;
+      midAnkleLift = (ankleLiftL + ankleLiftR) / 2;
 
-        if (hipVarNorm > 0.015 && midAnkleLift > torsoH * 0.15) {
-          // 高方差 + 脚抬得高 → 跑
-          return ACTION.RUN;
-        } else if (hipVarNorm > 0.003 && midAnkleLift > torsoH * 0.05) {
-          // 中等方差 + 小幅抬脚 → 走
-          return ACTION.WALK;
+      // 1. 蹲
+      if (want(ACTION.SQUAT)) {
+        const hipDrop = midHipY - b.hipY; // >0 表示髋下移 → 蹲
+        if (hipDrop > torsoH * 0.35) return ACTION.SQUAT;
+      }
+
+      // 2. 上举（仅在目标是上举类时判定，避免抢占走/伸展）
+      const wristAboveShoulder_L = lm[L.LEFT_WRIST].y < midShoulderY - torsoH * 0.15;
+      const wristAboveShoulder_R = lm[L.RIGHT_WRIST].y < midShoulderY - torsoH * 0.15;
+      if (want(ACTION.BOTHRAISE) && wristAboveShoulder_L && wristAboveShoulder_R) return ACTION.BOTHRAISE;
+      if (want(ACTION.LEFTRASE) && wristAboveShoulder_L) return ACTION.LEFTRASE;
+      if (want(ACTION.RIGHTRASE) && wristAboveShoulder_R) return ACTION.RIGHTRASE;
+
+      // 3. 手臂水平伸展
+      if (want(ACTION.ARMSTRETCH)) {
+        const wristNearShoulderY_L = Math.abs(lm[L.LEFT_WRIST].y - lm[L.LEFT_SHOULDER].y) < torsoH * 0.25;
+        const wristNearShoulderY_R = Math.abs(lm[L.RIGHT_WRIST].y - lm[L.RIGHT_SHOULDER].y) < torsoH * 0.25;
+        const wristFarFromTorso_L = Math.abs(lm[L.LEFT_WRIST].x - lm[L.LEFT_SHOULDER].x) > torsoH * 0.3;
+        const wristFarFromTorso_R = Math.abs(lm[L.RIGHT_WRIST].x - lm[L.RIGHT_SHOULDER].x) > torsoH * 0.3;
+        if ((wristNearShoulderY_L && wristFarFromTorso_L) ||
+            (wristNearShoulderY_R && wristFarFromTorso_R)) {
+          return ACTION.ARMSTRETCH;
         }
       }
+
+      // 4. 跳跃 / 跑 / 走
+      if (want(ACTION.JUMP) && jumpFired) return ACTION.JUMP;
+      if (want(ACTION.RUN) && hipVarNorm > 0.015 && midAnkleLift > torsoH * 0.15) return ACTION.RUN;
+      if (want(ACTION.WALK) && hipVarNorm > 0.003 && midAnkleLift > torsoH * 0.05) return ACTION.WALK;
 
       return ACTION.NONE;
     }
@@ -254,6 +271,7 @@
 
     setActionCallback(cb) { this.detector.onAction = cb; }
     setBaselineReady(cb) { this.detector.onBaselineReady = cb; }
+    setTargetAction(action) { this.detector.setTargetAction(action); }
 
     async start() {
       if (this.running) return;
@@ -380,6 +398,7 @@
     setSkeletonCanvas() {}
     setActionCallback(cb) { this.detector.onAction = cb; }
     setBaselineReady(cb) { this.detector.onBaselineReady = cb; }
+    setTargetAction(action) { this.detector.setTargetAction(action); }
   }
 
   // ==========================================================

@@ -658,6 +658,9 @@
       const lv = Levels.get(levelId);
       if (!lv) return;
       this._pendingLevelId = levelId;
+      // 重置目标动作缓存，确保新关卡重新同步目标给 Pose
+      this._lastTargetAction = null;
+      this._lastSegIndex = -1;
 
       // 设置屏幕 & 关卡背景色
       const wrap = document.querySelector('.game-wrap');
@@ -948,6 +951,14 @@
       if (seg) {
         const remain = Math.max(0, Math.ceil(seg.duration - g.segmentElapsed));
         goal.textContent = `${DUN[seg.action] || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
+        // 🔧 目标动作限定：换段时把当前目标动作同步给 Pose，
+        // 只判该动作，避免上举等宽松判定抢占其他动作导致误判。
+        if (this._lastTargetAction !== seg.action) {
+          this._lastTargetAction = seg.action;
+          if (this.pose && typeof this.pose.setTargetAction === 'function') {
+            this.pose.setTargetAction(seg.action);
+          }
+        }
         // 换段瞬间：舞台中央弹出大字动作提示
         if (this._lastSegIndex !== seg.index) {
           this._lastSegIndex = seg.index;
