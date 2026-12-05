@@ -80,6 +80,36 @@ const ACTIONS = [
   }
   console.log('CALIB=' + st);
   if (!st || !/"th":[0-9.]/.test(st)) { console.log('ABORT: 基线未校准'); ws.close(); process.exit(2); }
+
+  // 3.5) 🔒 全身入镜硬校验（不满足则中止，绝不放宽成「仅上半身」）
+  //      回归测试要求真实的游戏取景条件：髋/膝/踝都要可见且在画面内。
+  //      仅上半身入镜会让踝可见度塌到 0.02~0.05、关键点 y>1（出画），
+  //      此时走/跑/跳的腿部特征全部失真，测出来的结论没有意义。
+  const frame = JSON.parse(await ev(`(function(){
+    var p=MF.App.pose||{},d=p.detector||{},lm=p.lastLandmarks||[];
+    function vis(i){return lm[i]?+((lm[i].visibility==null?1:lm[i].visibility)).toFixed(2):null;}
+    function y(i){return lm[i]?+lm[i].y.toFixed(2):null;}
+    var b=d.baseline||{};
+    return JSON.stringify({
+      lhip:vis(23),rhip:vis(24),lknee:vis(25),rknee:vis(26),lank:vis(27),rank:vis(28),
+      ankleY:[y(27),y(28)],kneeY:[y(25),y(26)],hipY:[y(23),y(24)],
+      ankleBase:b.ankleY!=null?+b.ankleY.toFixed(3):null
+    });})()`) || '{}');
+  const legVis = [frame.lhip, frame.rhip, frame.lknee, frame.rknee, frame.lank, frame.rank];
+  const lowVis = legVis.map((v, i) => (v == null || v < 0.5) ? '髋/膝/踝[' + i + ']=' + v : null).filter(Boolean);
+  const outOfFrame = (frame.ankleY || []).some(y => y != null && y > 1.0);
+  const frameOK = legVis.every(v => v != null && v >= 0.5) && !outOfFrame;
+  console.log('FRAME=' + JSON.stringify(frame));
+  console.log('FRAME_CHECK=' + JSON.stringify({
+    frameOK, lowVis, outOfFrame,
+    note: '要求髋/膝/踝可见度均 ≥0.5 且踝关键点 y ≤1.0（未出画）'
+  }));
+  if (!frameOK) {
+    console.log('ABORT: 未满足全身入镜条件 —— 请站到摄像头前 1.5~2m，保证头部到脚踝完整入画');
+    console.log('       （本回归测试不采用「仅上半身入镜」放宽：腿部特征失真会使走/跑/跳结论无效）');
+    ws.close(); process.exit(3);
+  }
+
   // 确认关卡确实没启动
   const gstate = await ev(`(function(){MF.App.game.state='idle';return (MF.App.game||{}).state;})()`);
   console.log('GAME_STATE=' + gstate);

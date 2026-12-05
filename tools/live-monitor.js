@@ -18,7 +18,14 @@
  *   action ActionDetector 当前识别动作
  *   3D     Three.js 兔子层 enabled/visible
  *   game   游戏状态 + 当前段目标动作
- *   score  得分 / 连击（命中会增长）
+ *   score  得分 / 连击
+ *
+ * 命中口径（2026-12-05 起改为 onAction）：
+ *   旧口径用「得分或连击变化」判定命中 → 吃宝石也加 5 分（game.js:251）、
+ *   跑酷机制也会改 combo，导致把非动作事件误报成「动作命中」。
+ *   新口径直接读 ActionDetector 的 onAction 回调（动作稳定 ≥300ms 才触发），
+ *   语义 = 「识别层判定这个动作成立了」，与计分无关。
+ *   提示会区分 ✓命中（与目标动作一致）/ ✗不匹配（做了别的事）。
  */
 const HOST = process.env.CDP_HOST || 'http://127.0.0.1';
 const args = process.argv.slice(2);
@@ -42,12 +49,22 @@ function send(method, params = {}) {
   });
 }
 
-async function findTarget() {
+/** 取 URL 里的 ?v= 时间戳（毫秒），没有则返回 0 */
+function urlTs(url) {
+  const m = /[?&]v=(\d+)/.exec(url || '');
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+async function findTargets() {
   const tabs = await (await fetch(`${HOST}:${PORT}/json`)).json();
   const pages = tabs.filter(t => t.type === 'page' &&
     (t.url.includes('8443') || t.url.includes('8765') || t.title.includes('神州行')));
   if (!pages.length) throw new Error('未找到游戏页标签，当前标签: ' + tabs.map(t => t.title + '|' + t.url).join(', '));
-  return pages[pages.length - 1];
+  // 🔧 真机上会残留多个游戏页标签（reload 每次新建一个），
+  //   /json 的数组顺序 ≠ 时间顺序，直接取最后一个会选到僵尸页（Runtime.enable 超时）。
+  //   按 URL 里的 ?v= 时间戳从新到旧排序，逐个尝试连接。
+  pages.sort((a, b) => urlTs(b.url) - urlTs(a.url));
+  return pages;
 }
 
 const SAMPLE_EXPR = `(() => {
@@ -99,42 +116,125 @@ const SAMPLE_EXPR = `(() => {
     out.target = seg ? seg.action : '-';
     out.segIndex = g.segmentIndex != null ? g.segmentIndex : '-';
     out.screen = app.currentScreen || '-';
-    // 最后一条「有效命中」动作：hits 同时记录 ok:false 的不匹配动作，
-    // 必须过滤 ok 才能拿到真正触发得分增长的动作，否则命中提示会误显示为 none
-    const okHits = (g.hits || []).filter(h => h.ok);
-    out.lastHit = okHits.length ? (okHits[okHits.length - 1].action || '-') : '-';
+
+    // 🔧 命中判定口径：改用 onAction（动作识别层的真实回调），而非得分/连击变化。
+    //   原因：得分不只来自动作命中 —— 吃宝石也加 5 分（game.js:251），
+    //   跑酷机制本身也会改 combo。原口径会把「吃到宝石」误报成「动作命中」。
+    //   onAction 是 ActionDetector 的防抖后回调（动作稳定 ≥300ms 才触发），
+    //   与游戏计分口径一致，但不含宝石等非动作来源。
+    //   注意：onAction 是回调（边沿触发），采样式读取会漏事件，
+    //   所以必须在页面侧挂监听器累积，本处只读取累积结果。
+    const hits = window.__liveMonitorHits || [];
+    out.hitCount = hits.length;
+    out.lastHit = hits.length ? hits[hits.length - 1].action : '-';
+    out.lastHitTs = hits.length ? hits[hits.length - 1].ts : 0;
+    out.lastHitMatch = hits.length ? hits[hits.length - 1].match : null;
   } catch (e) { out.error = String(e); }
   return out;
 })()`;
 
+/**
+ * 注入 onAction 监听器（在页面上下文中执行一次）。
+ * 挂在 ActionDetector.onAction 上，但**不替换**原回调 —— 原回调是游戏计分主线，
+ * 换掉会让分数不涨。改为包装：先调原回调，再记录事件。
+ */
+const INJECT_ONACTION = `(() => {
+  if (window.__liveMonitorInstalled) return 'ALREADY';
+  window.__liveMonitorInstalled = true;
+  window.__liveMonitorHits = [];
+  const d = window.MF && window.MF.App && window.MF.App.pose && window.MF.App.pose.detector;
+  if (!d) return 'NO_DETECTOR';
+  const orig = d.onAction;
+  d.onAction = function (action, conf, dur) {
+    try {
+      const g = (window.MF.App && window.MF.App.game) || {};
+      const seg = (typeof g._currentSegment === 'function') ? g._currentSegment() : null;
+      window.__liveMonitorHits.push({
+        action: action,
+        dur: Math.round(dur || 0),
+        conf: conf,
+        ts: Date.now(),
+        // 目标动作是否匹配（识别正确 vs 做了别的事）
+        match: seg ? (seg.action === action) : null,
+        target: seg ? seg.action : null
+      });
+    } catch (e) {}
+    if (orig) return orig.apply(this, arguments);
+  };
+  return 'OK';
+})()`;
+
+
 const pad = (s, n) => String(s).padEnd(n).slice(0, n);
 
-async function main() {
-  const target = await findTarget();
-  console.error('[target] ' + target.title + ' @ ' + target.url);
-  ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  ws.onmessage = e => {
-    const m = JSON.parse(e.data);
-    if (m.id && pend.has(m.id)) {
-      const { resolve, reject } = pend.get(m.id);
-      pend.delete(m.id);
-      m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result);
+/**
+ * 连到一个标签页并启用 Runtime。
+ * 真机上会残留多个游戏页标签（reload 每次新建一个），
+ * /json 的数组顺序 ≠ 时间顺序，早期的标签可能已成僵尸页（Runtime.enable 超时）。
+ * 按 URL 的 ?v= 时间戳从新到旧逐个尝试，连上第一个能用的为止。
+ */
+async function connectAny(targets) {
+  const errs = [];
+  for (const t of targets) {
+    const w = new WebSocket(t.webSocketDebuggerUrl);
+    try {
+      await new Promise((r, j) => { w.onopen = r; w.onerror = j; });
+    } catch (e) { errs.push(t.url + ' 连接失败'); continue; }
+    w.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) {
+        const { resolve, reject } = pend.get(m.id);
+        pend.delete(m.id);
+        m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result);
+      }
+    };
+    try {
+      await sendWith(w, 'Runtime.enable', {}, 6000);
+      console.error('[target] ' + t.title + ' @ ' + t.url);
+      return w;
+    } catch (e) {
+      errs.push(t.url + ' → ' + e.message);
+      try { w.close(); } catch (_) {}
     }
-  };
-  await send('Runtime.enable');
-  try { await send('Page.enable'); await send('Page.bringToFront'); } catch (e) {}
+  }
+  throw new Error('所有游戏页标签均不可用：\n  ' + errs.join('\n  '));
+}
+
+/** 用指定 ws 发送 */
+function sendWith(w, method, params = {}, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const n = ++id;
+    pend.set(n, { resolve, reject });
+    w.send(JSON.stringify({ id: n, method, params }));
+    setTimeout(() => {
+      if (pend.has(n)) { pend.delete(n); reject(new Error('timeout ' + method)); }
+    }, timeoutMs);
+  });
+}
+
+async function main() {
+  const targets = await findTargets();
+  ws = await connectAny(targets);
+  await send('Page.enable'); try { await send('Page.bringToFront'); } catch (e) {}
+
+  // 注入 onAction 监听器（命中口径的数据源）
+  const inj = await send('Runtime.evaluate', { expression: INJECT_ONACTION, returnByValue: true });
+  const injVal = inj && inj.result ? inj.result.value : 'ERR';
+  if (injVal === 'NO_DETECTOR') {
+    console.error('[warn] 未找到 ActionDetector，命中口径不可用（请先进入游戏页并启动摄像头）');
+  }
 
   console.log('');
   console.log('真人联调观测台  |  端口 ' + PORT + '  |  采样 ' + SECONDS + ' 秒');
-  console.log('动作映射: run=原地跑 walk=原地走 jump=跳跃 squat=蹲 armstretch=手臂伸展 leftrase=左臂上举 rightraise=右臂上举 bothraise=双臂上举');
+  console.log('动作映射: run=原地跑 walk=原地走 jump=跳跃 squat=蹲 armstretch=手臂伸展 leftrase=左臂上举 rightraise=右手上举 bothraise=双臂上举');
+  console.log('命中口径: onAction（动作稳定 ≥300ms 的识别回调，不含吃宝石等非动作得分）');
   console.log('─'.repeat(96));
   console.log(pad('时间', 8) + pad('画面', 6) + pad('骨架', 16) + pad('识别动作', 14) +
               pad('3D兔', 7) + pad('游戏/目标', 20) + pad('得分', 8) + '连击');
   console.log('─'.repeat(96));
 
   const start = Date.now();
-  let lastHit = null;
+  let lastHitCount = 0;
   while (Date.now() - start < SECONDS * 1000) {
     let s;
     try {
@@ -152,13 +252,14 @@ async function main() {
     const lm = s.lm ? (s.lm + '点/可见' + s.vis) : '无骨架';
     const a3 = s.a3 ? '显示' : '隐藏';
 
-    // 命中提示：得分或连击变化
+    // 命中提示：onAction 口径（累计计数增加 = 识别到一次新动作）
     let hit = '';
-    if (lastHit && (s.score !== lastHit.score || s.combo !== lastHit.combo)) {
-      // 打印触发命中的真实动作（采样间隔内 s.action 可能已切换到 none）
-      hit = '  ← 命中!(' + s.lastHit + ')';
+    if (s.hitCount > lastHitCount) {
+      const n = s.hitCount - lastHitCount;
+      const tag = s.lastHitMatch === true ? '✓命中' : (s.lastHitMatch === false ? '✗不匹配' : '动作');
+      hit = '  ← ' + tag + '(' + s.lastHit + ' ×' + n + ')';
     }
-    lastHit = { score: s.score, combo: s.combo };
+    lastHitCount = s.hitCount || 0;
 
     const gameInfo = s.state + '/' + s.target;
     console.log(pad(t, 8) + pad(cam, 14) + pad(lm, 16) + pad(s.action, 14) +
