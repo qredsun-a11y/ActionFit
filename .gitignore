@@ -5,6 +5,9 @@
 .screenshots/
 .trae-html-share-packages/
 
+# 本地服务日志（长驻进程的输出重定向目标）
+.tmp/*.log
+
 # QA 脚本产生的运行结果（结果本身不入库，结论写进文档）
 tools/qa/*.json
 
