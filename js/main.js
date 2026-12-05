@@ -10,23 +10,9 @@
   const Storage = MF.Storage;
   const Levels = MF.Levels;
   const Pose = MF.Pose;
-  const ACTION_LABEL = Pose.ACTION_LABEL;
+  const Actions = MF.Actions;                 // 八个动作单一数据源（见 js/actions.js）
+  const ACTION_LABEL = Pose.ACTION_LABEL;     // 带 emoji 的动作显示名（= Actions.label）
   const { Game } = MF.Game;
-
-  // =========================================================
-  // 动作中文（UI 显示，与 pose.js/levels.js 保持一致）
-  // =========================================================
-  const DUN = {
-    run: '跑', jump: '跳', walk: '走', squat: '蹲',
-    armstretch: '伸展', leftrase: '左举', rightraise: '右举', bothraise: '双举',
-  };
-
-  // 完整动作名 + 图标（大字提示用）
-  const ACTION_FULL = {
-    run: '🏃 原地跑', jump: '⬆️ 跳跃', walk: '🚶 原地走', squat: '🪑 蹲下',
-    armstretch: '✋ 手臂水平伸展', leftrase: '☝️ 左臂上举',
-    rightraise: '☝️ 右臂上举', bothraise: '🙌 双臂上举',
-  };
 
   // 关卡真实经纬度坐标（替代旧的 [0,1] 比例值）
   // 直接从 MF.ChinaMap.LEVEL_GEO 取
@@ -681,21 +667,13 @@
       document.getElementById('mc-meta').textContent =
         `${lv.seasonLabel}季 · ${this._difficultyLabel(lv.difficulty)} · 共 ${lv.totalDuration}秒`;
 
-      // timeline
+      // timeline（动作图标/名称统一取自 MF.Actions 单一数据源）
       const timeline = document.getElementById('mc-timeline');
-      const stepIcon = {
-        run: '🏃', jump: '⬆️', walk: '🚶', squat: '🪑',
-        armstretch: '✋', leftrase: '🖐️', rightraise: '✋', bothraise: '🙌',
-      };
-      const stepLabel = {
-        run: '原地跑', jump: '跳跃', walk: '原地走', squat: '蹲下',
-        armstretch: '手臂水平伸展', leftrase: '左臂上举', rightraise: '右臂上举', bothraise: '双臂同时上举',
-      };
       timeline.innerHTML = lv.sequence.map((seg, i) => `
         <div class="mc-step">
           <div class="mc-step-num">${i+1}</div>
-          <div class="mc-step-icon">${stepIcon[seg.action] || '🎯'}</div>
-          <div class="mc-step-action">${stepLabel[seg.action] || seg.action}</div>
+          <div class="mc-step-icon">${Actions.icon(seg.action) || '🎯'}</div>
+          <div class="mc-step-action">${Actions.full(seg.action) || seg.action}</div>
           <div class="mc-step-time">${seg.duration}秒</div>
         </div>
       `).join('');
@@ -950,7 +928,7 @@
       const goal = document.getElementById('goal-bubble');
       if (seg) {
         const remain = Math.max(0, Math.ceil(seg.duration - g.segmentElapsed));
-        goal.textContent = `${DUN[seg.action] || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
+        goal.textContent = `${Actions.short(seg.action) || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
         // 🔧 目标动作限定：换段时把当前目标动作同步给 Pose，
         // 只判该动作，避免上举等宽松判定抢占其他动作导致误判。
         if (this._lastTargetAction !== seg.action) {
@@ -959,10 +937,10 @@
             this.pose.setTargetAction(seg.action);
           }
         }
-        // 换段瞬间：舞台中央弹出大字动作提示
+        // 换段瞬间：舞台中央弹出大字动作提示（带 emoji，用 label 而非 full）
         if (this._lastSegIndex !== seg.index) {
           this._lastSegIndex = seg.index;
-          this._showActionFlash(`${ACTION_FULL[seg.action] || seg.action} ×${seg.duration}秒`);
+          this._showActionFlash(`${Actions.label(seg.action) || seg.action} ×${seg.duration}秒`);
         }
       } else if (g.getState() === MF.Game.STATE.COUNTDOWN) {
         goal.textContent = '准备！';
@@ -1007,7 +985,7 @@
           const idx = from + i;
           const cls = idx < g.segmentIndex ? 'done' : idx === g.segmentIndex ? 'current' : '';
           const icon = idx < g.segmentIndex ? '✓' : idx === g.segmentIndex ? '▶' : '·';
-          return `<span class="task-chip ${cls}"><span class="tc-icon">${icon}</span>${DUN[s.action] || s.action} ×${s.duration}s</span>`;
+          return `<span class="task-chip ${cls}"><span class="tc-icon">${icon}</span>${Actions.short(s.action) || s.action} ×${s.duration}s</span>`;
         }).join('');
       }
     },
@@ -1259,10 +1237,10 @@
       for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) | 0;
       const rnd = mulberry32(hash);
 
-      const ALL_ACTIONS = ['walk', 'run', 'jump', 'squat', 'armstretch', 'leftrase', 'rightraise', 'bothraise'];
-      const LOW_ACTIONS = ['walk', 'armstretch', 'leftrase', 'rightraise'];
-      const MID_ACTIONS = ['run', 'walk', 'armstretch', 'leftrase', 'rightraise'];
-      const HIGH_ACTIONS = ['run', 'jump', 'squat', 'bothraise', 'run', 'jump'];
+      const ALL_ACTIONS = Actions.LIST;
+      const LOW_ACTIONS = Actions.DIFFICULTY.low;
+      const MID_ACTIONS = Actions.DIFFICULTY.mid;
+      const HIGH_ACTIONS = Actions.DIFFICULTY.high;
 
       let pool, segLenMin, segLenMax, switchMin, switchMax;
       if (difficulty === 'easy') {

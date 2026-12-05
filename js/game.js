@@ -192,9 +192,9 @@
         const diffMul = difficulty === 'hard' ? 1.4 : difficulty === 'normal' ? 1.2 : 1.0;
         // 原地跑/走 = 加速，其他动作 = 基础速度
         let speedMul = 1.0;
-        if (seg && seg.action === 'run') speedMul = 1.3;
-        else if (seg && seg.action === 'walk') speedMul = 1.15;
-        else if (seg && seg.action === 'jump') speedMul = 1.0;
+        if (seg && seg.action === MF.Actions.ACTION.RUN) speedMul = 1.3;
+        else if (seg && seg.action === MF.Actions.ACTION.WALK) speedMul = 1.15;
+        else if (seg && seg.action === MF.Actions.ACTION.JUMP) speedMul = 1.0;
         const spd = this.baseSpeed * diffMul * speedMul;
         this.scrollX += spd * dt;
 

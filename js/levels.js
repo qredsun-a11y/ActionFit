@@ -12,11 +12,7 @@
   'use strict';
   const MF = global.MF = global.MF || {};
 
-  const ACTION = {
-    WALK: 'walk', RUN: 'run', JUMP: 'jump', SQUAT: 'squat',
-    ARMSTRETCH: 'armstretch',
-    LEFTRASE: 'leftrase', RIGHTRASE: 'rightraise', BOTHRAISE: 'bothraise',
-  };
+  const ACTION = MF.Actions.ACTION;   // 单一数据源（见 js/actions.js）
 
   const ALL_LEVELS = [
     // ========== 首批 Demo（前 6 关） ==========

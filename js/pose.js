@@ -24,21 +24,10 @@
     LEFT_ANKLE: 27, RIGHT_ANKLE: 28,
   };
 
-  // 动作常量
-  const ACTION = {
-    NONE: 'none',
-    RUN: 'run', JUMP: 'jump', WALK: 'walk', SQUAT: 'squat',
-    ARMSTRETCH: 'armstretch', LEFTRASE: 'leftrase',
-    RIGHTRASE: 'rightraise', BOTHRAISE: 'bothraise',
-  };
-
-  // 动作中文显示名（UI 用）
-  const ACTION_LABEL = {
-    run: '🏃 原地跑', jump: '🦘 跳跃', walk: '🚶 原地走', squat: '🦵 蹲',
-    armstretch: '✋ 手臂伸展', leftrase: '☝️ 左臂上举',
-    rightraise: '☝️ 右臂上举', bothraise: '🙌 双臂上举',
-    none: '待识别…',
-  };
+  // 动作常量 / 中文标签统一来自 MF.Actions（单一数据源，见 js/actions.js）
+  const ACTION = MF.Actions.ACTION;
+  const ACTION_LABEL = { none: '待识别…' };
+  for (const id of MF.Actions.LIST) ACTION_LABEL[id] = MF.Actions.label(id);
 
   // ==========================================================
   // 工具函数

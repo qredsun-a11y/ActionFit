@@ -12,19 +12,7 @@
 
   const MF = global.MF = global.MF || {};
 
-  // 动作 → 中文短语（播报用）
-  const ACTION_ZH = {
-    run: '原地跑',
-    jump: '跳跃',
-    walk: '原地走',
-    squat: '蹲下',
-    armstretch: '手臂伸展',
-    leftrase: '左臂上举',
-    rightraise: '右臂上举',
-    bothraise: '双臂上举',
-  };
-
-  // 动作 → 差异化口令（播报用）
+  // 动作 → 差异化口令（播报用，走/跑在识别上靠抬腿幅度+节奏区分，需明确提示差异）
   // 🔧 走/跑在识别上靠「抬腿幅度 + 左右交替节奏」区分，光说动作名玩家不知道差别在哪，
   //   实测按「原地踏步」提示做时抬腿幅度可低到 0.03 躯干高以下（判不出走）。
   //   提示要明确给出与「跑」的差异：走=中等抬腿+平稳节奏，跑=高抬腿+快节奏。
@@ -137,7 +125,7 @@
 
     /** 新 segment 开始：下一个动作提示 */
     nextAction(action, remaining) {
-      const zh = ACTION_ZH[action] || action;
+      const zh = MF.Actions.say(action);
       const hint = ACTION_HINT[action];
       const tail = hint ? '，' + hint : '';
       if (remaining != null && remaining < 5) {

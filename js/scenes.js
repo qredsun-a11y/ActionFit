@@ -10,6 +10,7 @@
 (function (global) {
   'use strict';
   const MF = global.MF = global.MF || {};
+  const Actions = MF.Actions;   // 八个动作单一数据源（见 js/actions.js）
 
   // ==========================================================
   // 1. 关卡场景 —— 天空 + 远景 + 跑道 + 装饰
@@ -42,11 +43,13 @@
     const progress = opt.progress || 0;
 
     // 运动强度：跑/走快，跳/蹲特殊，举臂中等
-    const isRun = action === 'run';
-    const isWalk = action === 'walk';
-    const isJump = action === 'jump' || inAir;
-    const isSquat = action === 'squat';
-    const isRaise = /raise|armstretch/.test(action);
+    const isRun = action === Actions.ACTION.RUN;
+    const isWalk = action === Actions.ACTION.WALK;
+    const isJump = action === Actions.ACTION.JUMP || inAir;
+    const isSquat = action === Actions.ACTION.SQUAT;
+    // 上肢动作统一按 kind==='arm' 判定（原来靠 /raise|armstretch/ 正则匹配 id，
+    // 新增动作时容易漏改；kind 来自单一数据源）
+    const isRaise = Actions.kind(action) === 'arm';
     const speedMul = isRun ? 2.2 : isWalk ? 1.5 : isJump ? 1.8 : 1.0;
     // 连击越高，暖色偏移越强（最高 0.18）
     const heat = Math.min(0.18, Math.max(0, combo - 1) * 0.03);
@@ -466,9 +469,9 @@
     let armSwing = 0;
     let legSwing = 0;
 
-    const isRunning = pose === 'run' || pose === 'walk';
-    const isJumping = pose === 'jump' || inAir;
-    const isSquatting = pose === 'squat';
+    const isRunning = pose === Actions.ACTION.RUN || pose === Actions.ACTION.WALK;
+    const isJumping = pose === Actions.ACTION.JUMP || inAir;
+    const isSquatting = pose === Actions.ACTION.SQUAT;
 
     if (isRunning) {
       bobY = -Math.abs(Math.sin(t)) * 4;
@@ -483,13 +486,13 @@
     } else if (isSquatting) {
       scale = 0.75;
       bobY = 22;
-    } else if (pose === 'bothraise') {
+    } else if (pose === Actions.ACTION.BOTHRAISE) {
       armSwing = -45;
-    } else if (pose === 'leftrase') {
+    } else if (pose === Actions.ACTION.LEFTRASE) {
       armSwing = -45;
-    } else if (pose === 'rightraise') {
+    } else if (pose === Actions.ACTION.RIGHTRASE) {
       armSwing = 45;
-    } else if (pose === 'armstretch') {
+    } else if (pose === Actions.ACTION.ARMSTRETCH) {
       armSwing = 0;
     } else {
       // idle
