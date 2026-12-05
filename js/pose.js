@@ -107,8 +107,9 @@
       this._runCounter = 0;
       this._walkCounter = 0;
       this._calibStreak = 0;   // 🔧 连续稳定帧计数（基线校准用）
-      this._hipPeakY = null;   // 🔧 跳跃极值追踪
-      this._hipRiseFrom = 0;
+      this._hipPeakY = null;   // 🔧 跳跃极值追踪（顶点 y，最小值）
+      this._hipRiseFrom = 0;   // 🔧 起跳前的髋部 y
+      this._hipDescent = false;// 🔧 是否已进入回落态（顶点锁定标志）
       this._jumpHoldUntil = 0; // 🔧 跳跃状态锁存截止时间
       // 🔧 步态状态一并清空，避免上一次动作的抬腿/翻转特征污染下一次判定
       this._gaitSamples.length = 0;
@@ -273,26 +274,34 @@
       //     脉冲下一帧即回落 NONE，currentAction 被重置，duration 永远攒不满 → 恒不命中。
       // 改为「髋部极值追踪 + 时间锁存」：顶点位置任意可判定，且跳跃状态保持一段时间，
       // 让防抖能攒够 300ms。
+      // 🔧 再修（2026-12-05 headless 合成测试暴露）：
+      //   顶点后第一帧的回落量通常很小（人还在最高点附近），此时若直接重置峰值，
+      //   后续帧就再也累积不出落差 → 跳跃永远不触发（与旧实现「窗口太短」同一病根）。
+      //   改为「顶点锁定 + 回落量跨帧累积」：进入回落态后顶点保持不动，
+      //   直到落差满足阈值（触发跳跃）或髋部回到起跳前高度（判定为非跳跃，重置追踪）。
       let jumpFired = false;
       if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
       if (this._hipPeakY == null) {
         this._hipPeakY = midHipY;
         this._hipRiseFrom = midHipY;
-      } else if (midHipY < this._hipPeakY) {
-        // 仍在上升（y 越小 = 位置越高）：更新峰值
+        this._hipDescent = false;
+      } else if (!this._hipDescent && midHipY < this._hipPeakY) {
+        // 仍在上升（y 越小 = 位置越高）：更新顶点
         this._hipPeakY = midHipY;
       } else {
-        // 已过顶点，正在回落：与峰值比较
+        // 已过顶点，正在回落：顶点锁定，落差跨帧累积
+        if (!this._hipDescent) this._hipDescent = true;
         const riseAmt = this._hipRiseFrom - this._hipPeakY;  // 上升幅度（正）
         const dropAmt = midHipY - this._hipPeakY;           // 回落幅度（正）
         if (riseAmt > torsoH * 0.2 && dropAmt > torsoH * 0.15 && this._jumpCooldown === 0) {
           this._jumpCooldown = 15;
           this._jumpHoldUntil = ts + 700;   // 跳跃状态保持 700ms
           jumpFired = true;
+          this._hipPeakY = midHipY; this._hipRiseFrom = midHipY; this._hipDescent = false;
+        } else if (midHipY >= this._hipRiseFrom - torsoH * 0.05) {
+          // 已回到起跳前高度 → 本次不是跳跃（或已落地），重置追踪
+          this._hipPeakY = midHipY; this._hipRiseFrom = midHipY; this._hipDescent = false;
         }
-        // 重置追踪：从当前点重新开始
-        this._hipPeakY = midHipY;
-        this._hipRiseFrom = midHipY;
       }
       // 时间锁存：起跳后的一段时间内持续判定为 jump，保证防抖能攒够 300ms
       const jumpActive = jumpFired || (this._jumpHoldUntil != null && ts < this._jumpHoldUntil);
