@@ -12,6 +12,7 @@ node tools/qa/test-jump-detect.cjs     # jump 判定 → 期望 失败 0 / 10
 
 # 2) 离线重放（无需浏览器、无需真人，用入库的真实骨架 fixture）
 node tools/qa/replay-detector.cjs --expect=none   # 静止不误触发 → 期望 SUMMARY pass=12 fail=0
+node tools/qa/verify-gait-replay.cjs              # 多帧时间轴自洽 → 期望 SUMMARY pass=7 fail=0
 
 # 3) headless 浏览器回归（脚本会自启 Chrome，无需手动准备）
 node tools/qa/verify-actions-refactor.cjs   # 动作单一数据源 → 期望 SUMMARY pass=12 fail=0
@@ -32,11 +33,19 @@ node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验�
 | adb 设备在线 | `adb devices` 应列出 `192.168.101.9:5555  device` |
 | CDP 端口转发 | `adb forward --remove-all && adb forward tcp:19222 localabstract:chrome_devtools_remote` |
 | 手机已解锁 | `adb shell dumpsys power \| grep mWakefulness` → `Awake`（PIN 锁需手动解锁） |
+| **Chrome 在前台** | `adb shell dumpsys window \| grep mCurrentFocus` 必须显示 `com.android.chrome`，不能是 MIUI 桌面 |
 | **全身入镜** | 站到摄像头前 **1.5~2m，头到脚踝完整在画**（见下方「全身入镜是硬要求」） |
 | 页面已打开 | Chrome 中已打开 `https://192.168.101.10:8443` |
 
 > ⚠️ **adb forward 会自掉**：adb 连接重置后转发失效，所有脚本会报 `fetch failed`。
 > 出现该现象先重建转发，不必怀疑代码。
+
+> ⚠️ **Chrome 在后台拿不到摄像头**（真机踩过）：Android Chrome 的后台标签页里
+> `getUserMedia` 会**永久挂起** —— 症状是「校准页显示了但 `pose.running` 一直 false、
+> `pose.start()` 永不 settle」，基线永远校准不上。
+> 排查：`adb shell dumpsys window | grep mCurrentFocus`，若是 `com.miui.home` 就是这个原因；
+> 修复：`adb shell monkey -p com.android.chrome -c android.intent.category.LAUNCHER 1`
+> 再用 CDP `Page.bringToFront` 激活游戏标签页。
 
 ### 全身入镜是硬要求
 
@@ -90,7 +99,7 @@ node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验�
 | 层 | 手段 | 需要真人？ | 能覆盖什么 | 不能覆盖什么 |
 |---|---|---|---|---|
 | L1 | `test-gait-detect` / `test-jump-detect` 单元测试 | 否 | 判定逻辑本身的数学正确性 | 真实骨架分布 |
-| L2 | `replay-detector.cjs` 离线重放 | 否 | **真实 MediaPipe 骨架**喂进判定器的行为（静止不误触发、基线校准） | 动态动作（走/跑/跳） |
+| L2 | `replay-detector.cjs` 离线重放 | 否 | **真实 MediaPipe 骨架**喂进判定器的行为（静止不误触发、基线校准、多帧步态） | 真人动作的分布真实性（需真机采集） |
 | L3 | `verify-pose-link.cjs` headless 假摄像头 | 否 | 推理链路是否活着（onResults/send 是否增长）、wasm 能否初始化 | 画面内容 |
 | L4 | `verify-all-actions-v5.cjs` 真机 | **是** | 八动作端到端、真实取景 | — |
 
@@ -100,28 +109,42 @@ L2/L3 覆盖不了的（动态动作的真实手感、真实取景），才排 L
 ### L2 fixture 是怎么来的
 
 ```
-真人照片 ──capture-landmarks.cjs──→ landmarks fixture（入库，~3KB）
+真人照片 ──capture-landmarks.cjs──→ 静态 landmarks fixture（入库，~3KB）
+                                        │
+真人动作 ──capture-gait-fixture.cjs→ 多帧序列 fixture（frames[{t,p}] + gold）
                                         │
                                         └──replay-detector.cjs──→ 判定轨迹（纯 Node）
 ```
 
-- `capture-landmarks.cjs` 用 MediaPipe **IMAGE 模式**从静态图抽 33 个关键点，
+**静态 fixture**（`capture-landmarks.cjs`）
+- 用 MediaPipe **IMAGE 模式**从静态图抽 33 个关键点，
   按运行时的镜像规则（`x → 1-x`）落盘，并打印与真机同口径的**取景体检**
   （踝 y ≤ 0.98、躯干高 0.10~0.45、关键点可见度 ≥ 0.25）。
 - **图片不入库**，只有 landmark fixture 入库（`tools/qa/fixtures/*.json`）。
 - 现存 fixture：`stand-a` / `stand-flip`（镜像）/ `stand-far`（缩小 0.62，模拟站远）/
   `stand-shift`（平移，模拟站偏）—— 覆盖静止场景的取景鲁棒性。
 
+**多帧序列 fixture**（`capture-gait-fixture.cjs`，真机）
+- 逐帧记录**镜像后**的 33 点 + **真机 `performance.now()` 真实时间戳**。
+  时间戳是关键：真机帧率在 13~25fps 波动，按帧序号均匀分配时间会让步频算错。
+- 同时落盘 `gold` = 真机当时实测的 `flipHz`/`avgLiftNorm`/判定计数 ——
+  离线重放**必须复现 gold**，否则说明重放链与真机不等价，结论不可信。
+- 采完立即在同进程离线重放并打印对照表。
+
 ```bash
-# 采集新 fixture（素材路径任意，注意 .tmp/capture-src/ 已 gitignore）
+# 采集静态 fixture（素材路径任意，注意 .tmp/capture-src/ 已 gitignore）
 node tools/qa/capture-landmarks.cjs <图片路径> stand-x [--flip] [--scale=0.62] [--shift=0.10,0.05]
+
+# 采集多帧序列（真机，需 Chrome 在前台 + 全身入镜）
+node tools/qa/capture-gait-fixture.cjs walk 10      # 也支持 run / jump
 
 # 离线重放（纯 Node，毫秒级，不需要浏览器也不需要真人）
 node tools/qa/replay-detector.cjs --expect=none
 ```
 
-> fixture 是**静态**的，只能覆盖「静止不误触发」。
-> 要覆盖动态动作，需要采集一段多帧 landmark 序列（fixture 的 `frames` 字段已预留）。
+> 静态 fixture 只能覆盖「静止不误触发」。
+> walk/run/jump 本质是**时间序列判定**（踝交替 / 髋部升降），
+> 单帧序列喂进去永远不可能命中 —— 必须用多帧序列 fixture。
 
 ## 脚本清单
 
@@ -131,6 +154,9 @@ node tools/qa/replay-detector.cjs --expect=none
 | `test-gait-detect.cjs` | 单元 | 走/跑判定：真机实测标定值、距离/帧率/噪声鲁棒性、交叉误判、静止 | 失败 0 / 32 |
 | `test-jump-detect.cjs` | 单元 | jump 判定：13~25fps × 0.6~1.1s 周期、幅度边界、不跳反例 | 失败 0 / 10 |
 | `replay-detector.cjs` | 离线 | 真实骨架 fixture 重放判定（纯 Node，零浏览器零真人） | pass=12 fail=0（4 份站立 fixture） |
+| `synth-gait.cjs` | 工具 | 运动学合成步态序列（左右踝交替 + 帧率抖动）—— **仅供链路自洽，非真人数据** | — |
+| `verify-gait-replay.cjs` | 离线 | 多帧重放链的**时间轴自洽性**：真实时间戳 vs 压缩时间戳对照 | pass=7 fail=0 |
+| `capture-gait-fixture.cjs` | 真机 | 采集多帧步态序列（`walk\|run\|jump`）→ 紧凑 fixture + 真机金标准，采完立即离线对账 | 帧数 ≥30 且重放与金标准一致 |
 | `capture-landmarks.cjs` | 采集 | 图片 → MediaPipe IMAGE 模式 → landmark fixture（含取景体检） | 33 landmarks + 取景 PASS |
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
 | `verify-hit-criterion.cjs` | headless | 命中口径对比：得分变化 vs onAction（吃宝石是否被误报） | pass=8 fail=0 |
