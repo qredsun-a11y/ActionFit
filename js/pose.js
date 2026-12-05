@@ -59,7 +59,7 @@
       this.smoothLm = null; // EMA 平滑后的 landmarks
       this.alpha = 0.6;
       this.currentAction = ACTION.NONE;
-      this.actionStableSince = 0; // 当前动作首次识别到的时间戳
+      this.actionStableSince = null; // 当前动作首次识别到的时间戳（null=未开始计时）
       this.stableThresholdMs = 300; // 防抖：稳定 300ms 才确认
       this.onAction = null; // 回调 (actionType, confidence, duration)
       this.onBaselineReady = null;
@@ -85,11 +85,12 @@
       this.baseline = null;
       this.smoothLm = null;
       this.currentAction = ACTION.NONE;
-      this.actionStableSince = 0;
+      this.actionStableSince = null;
       this._hipYHistory.length = 0;
       this._jumpCooldown = 0;
       this._runCounter = 0;
       this._walkCounter = 0;
+      this._calibStreak = 0;   // 🔧 连续稳定帧计数（基线校准用）
     }
 
     /** 设置只判的目标动作；传 null 恢复全量识别 */
@@ -98,7 +99,11 @@
       this.targetAction = action || null;
       // 切换目标时重置防抖状态，避免上一次的动作残留
       this.currentAction = ACTION.NONE;
-      this.actionStableSince = 0;
+      // 🔧 修复：原来置 0，而 duration = ts - actionStableSince，ts 是
+      // performance.now() 绝对值 → duration 变成上亿毫秒，立即满足 >=300ms，
+      // 切换目标后第一帧就误判"已稳定"并触发 onAction（实测 armstretch 0.08s 命中 157 次）。
+      // 置为 null 表示"尚未开始计时"，_applyDebounce 会用当前 ts 作为起点。
+      this.actionStableSince = null;
     }
 
     /** 每帧喂入 landmarks（镜像后的 {x,y,z,visibility}[]） */
@@ -116,9 +121,27 @@
       }
 
       // 校准站立基线（首次骨架，且骨架比较完整）
-      if (!this.baseline && this._goodFrame(this.smoothLm)) {
-        this._calibrateBaseline(this.smoothLm);
-        if (this.onBaselineReady) this.onBaselineReady();
+      // 🔧 基线可靠性修复（2026-12-04 真机八动作验证发现）：
+      // 原来「单帧 _goodFrame 通过就校准」会在 MediaPipe 刚启动、关键点尚未收敛的
+      // 那一帧校准 —— 那帧髋/踝被预测到躯干中部（shoulderY=0.423 / hipY=0.415 /
+      // ankleY=0.417 挤成一团），导致 torsoHeight = -0.0078（负数）。
+      // 负 torsoH 会让所有基于它的阈值（抬腿/伸展/蹲）全部错乱：
+      // 抬腿量恒为负 → walk/run 永远不命中；距离阈值变负 → armstretch 恒命中（假通过）。
+      // 改为：连续 N 帧几何合理（躯干高为正且比例合理）才校准。
+      if (!this.baseline) {
+        if (this._goodFrame(this.smoothLm) && this._geomSane(this.smoothLm)) {
+          this._calibStreak = (this._calibStreak || 0) + 1;
+        } else {
+          this._calibStreak = 0;
+        }
+        if (this._calibStreak >= 8) {
+          this._calibrateBaseline(this.smoothLm);
+          if (this.onBaselineReady) this.onBaselineReady();
+        }
+      } else if (this.baseline.torsoHeight <= 0) {
+        // 🔧 运行时自愈：基线几何异常（躯干高非正）→ 作废重校
+        this.baseline = null;
+        this._calibStreak = 0;
       }
 
       // 检测动作
@@ -127,11 +150,34 @@
       this._applyDebounce(action, timestampMs);
     }
 
+    /** 几何合理性校验：人体关键点必须满足解剖学关系，否则拒绝用于校准
+     *  🔧 MediaPipe 启动初期关键点未收敛：髋/踝会被预测到躯干中部，
+     *  导致躯干高为负、身高几乎为 0。此类帧必须拒绝。
+     */
+    _geomSane(lm) {
+      const shY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
+      const hipY = (lm[L.LEFT_HIP].y + lm[L.RIGHT_HIP].y) / 2;
+      const ankY = (lm[L.LEFT_ANKLE].y + lm[L.RIGHT_ANKLE].y) / 2;
+      const torso = hipY - shY;     // y 轴向下为正 → 髋应在肩下方，torso > 0
+      const body = ankY - shY;     // 踝应在肩下方，body > 0
+      if (!(torso > 0.05)) return false;   // 躯干高太小/为负 → 关键点未收敛
+      if (!(body > torso)) return false;   // 踝必须低于髋
+      if (body > torso * 4) return false;  // 身高/躯干比异常（人体约 1.7~2.4）
+      return true;
+    }
+
     _goodFrame(lm) {
       // 关键部位可见度 >= 0.5
+      // 🔧 补上踝关节：原来不检查踝，导致踝不可见时 ankleY 取到 0，
+      // 抬腿量恒为巨额负值 → walk/run 永不可能命中。
+      // 踝是全身最难拍到的关节（真机实测常在 0.3~0.5），单独放宽到 0.35，
+      // 否则正常站姿也过不了校准门槛。躯干/头/膝仍保持 0.5。
       const ids = [L.NOSE, L.LEFT_SHOULDER, L.RIGHT_SHOULDER,
                    L.LEFT_HIP, L.RIGHT_HIP, L.LEFT_KNEE, L.RIGHT_KNEE];
       for (const i of ids) if (!lm[i] || lm[i].visibility < 0.5) return false;
+      for (const i of [L.LEFT_ANKLE, L.RIGHT_ANKLE]) {
+        if (!lm[i] || lm[i].visibility < 0.35) return false;
+      }
       return true;
     }
 
@@ -168,6 +214,11 @@
       const b = this.baseline;
       const target = this.targetAction;
       const want = (a) => !target || target === a;
+
+      // 🔧 防御性兜底：基线缺失或躯干高非正（关键点未收敛/校准失败）时，
+      // 所有基于躯干高的阈值都会错乱（负数 → 恒命中或恒不命中）。
+      // 此时直接返回 NONE，等基线自愈重校后再判定。
+      if (!b || !(b.torsoHeight > 0)) return ACTION.NONE;
 
       // 几何量
       const midShoulderY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
@@ -242,6 +293,8 @@
         this.actionStableSince = ts;
         return;
       }
+      // 🔧 首次进入该动作（或目标切换后）actionStableSince 可能为 null → 用当前 ts 起算
+      if (this.actionStableSince == null) this.actionStableSince = ts;
       const duration = ts - this.actionStableSince;
       if (this.onAction && duration >= this.stableThresholdMs) {
         this.onAction(action, Math.min(1, duration / 1000), duration);
