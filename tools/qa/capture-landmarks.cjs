@@ -19,14 +19,19 @@
  *   tools/qa/fixtures/<name>.json
  *   { name, src, w, h, variant, capturedAt, landmarks:[{x,y,z,visibility}×33] }
  */
-const { spawn } = require('child_process');
-const os = require('os');
+const boot = require('./cdp-boot.cjs');
+
 const path = require('path');
 const fs = require('fs');
 
-const ROOT = path.resolve(__dirname, '..', '..');
+const ROOT = boot.ROOT;
 const FIXDIR = path.join(__dirname, 'fixtures');
+const PAGE_URL = process.env.PAGE_URL || boot.DEFAULT_PAGE;
+const CDP_BASE = process.env.CDP_BASE || 'http://127.0.0.1:9335';
+const sleep = boot.sleep;
+const wd = boot.wd;
 
+// ---- 参数解析 ----
 const args = process.argv.slice(2);
 const flags = args.filter(a => a.startsWith('--'));
 const pos = args.filter(a => !a.startsWith('--'));
@@ -45,73 +50,11 @@ if (!fs.existsSync(imgPath)) {
   process.exit(2);
 }
 
-const CHROME_CANDS = [
-  process.env.CHROME_PATH,
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-].filter(Boolean);
-const CHROME = CHROME_CANDS.find(p => { try { return fs.existsSync(p); } catch (e) { return false; } });
-if (!CHROME) { console.error('[FATAL] 未找到 Chrome/Edge'); process.exit(2); }
-
-const PORT = 9335;
-const PAGE_URL = process.env.PAGE_URL || 'http://127.0.0.1:8765/index.html';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const wd = (t, ms = 60000) => Promise.race([t, new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), ms))]);
-
 (async () => {
-  // --- HTTP 服务（页面需同源才能加载 vendor 资源） ---
-  async function httpAlive(u) {
-    try { const r = await fetch(u, { signal: AbortSignal.timeout(2000) }); return r.ok; } catch (e) { return false; }
-  }
-  const kids = [];
-  if (!(await httpAlive(PAGE_URL))) {
-    const m = PAGE_URL.match(/:(\d+)/);
-    const py = ['python', 'python3'].find(p => {
-      const r = require('child_process').spawnSync(p, ['--version'], { encoding: 'utf8', shell: true });
-      return r.status === 0;
-    });
-    if (py) {
-      const c = spawn(py, ['-m', 'http.server', m[1], '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore', shell: true });
-      kids.push(c);
-      for (let i = 0; i < 20; i++) { await sleep(400); if (await httpAlive(PAGE_URL)) break; }
-    }
-  }
+  // 自举 HTTP 服务 + headless Chrome（脚本自启自清理）
+  await boot.ensure({ base: CDP_BASE, pageUrl: PAGE_URL });
 
-  // --- Chrome ---
-  const profile = path.join(os.tmpdir(), 'mf-capture-' + Date.now());
-  fs.mkdirSync(profile, { recursive: true });
-  const child = spawn(CHROME, [
-    '--headless=new', `--remote-debugging-port=${PORT}`, '--remote-allow-origins=*',
-    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    '--disable-gpu-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
-    '--ignore-certificate-errors', 'about:blank',
-  ], { stdio: 'ignore' });
-  kids.push(child);
-
-  let base = null;
-  for (let i = 0; i < 50 && !base; i++) {
-    await sleep(400);
-    try {
-      const r = await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(1200) });
-      if (r.ok) base = `http://127.0.0.1:${PORT}`;
-    } catch (e) {}
-  }
-  if (!base) { console.error('[FATAL] CDP 起不来'); kids.forEach(k => k.kill('SIGKILL')); process.exit(1); }
-
-  const tabs = await (await fetch(base + '/json')).json();
-  const p = tabs.find(x => x.type === 'page');
-  const ws = new WebSocket(p.webSocketDebuggerUrl);
-  await wd(new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }));
-  let id = 0; const pend = new Map();
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } };
-  const send = (m, pr = {}) => wd(new Promise(r => { const n = ++id; pend.set(n, r); ws.send(JSON.stringify({ id: n, method: m, params: pr })); }));
-  const ev = async expr => {
-    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-    if (r.result && r.result.exceptionDetails) throw new Error('EVAL: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 600));
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  };
-
+  const { ws, send, ev } = await boot.connect(CDP_BASE, { urlMatch: /8765|8443/ });
   await send('Runtime.enable'); await send('Page.enable');
   await send('Page.navigate', { url: PAGE_URL });
   await sleep(4000);
@@ -166,7 +109,7 @@ const wd = (t, ms = 60000) => Promise.race([t, new Promise((_, j) => setTimeout(
   if (!out.ok) {
     console.error('[FAIL]', JSON.stringify(out));
     try { ws.close(); } catch (e) {}
-    kids.forEach(k => { try { k.kill('SIGKILL'); } catch (e) {} });
+    boot.cleanup();
     process.exit(1);
   }
 
@@ -198,9 +141,10 @@ const wd = (t, ms = 60000) => Promise.race([t, new Promise((_, j) => setTimeout(
   console.log('[取景] ' + (frameOk ? 'PASS（该图可作判定样本）' : 'NOTE（该图取景不合格，只能作参考）'));
 
   try { ws.close(); } catch (e) {}
-  kids.forEach(k => { try { k.kill('SIGKILL'); } catch (e) {} });
+  boot.cleanup();
   process.exit(0);
 })().catch(e => {
   console.error('[FATAL]', e && e.message || e);
+  boot.cleanup();
   process.exit(1);
 });

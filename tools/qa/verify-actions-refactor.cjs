@@ -9,43 +9,16 @@
  *   4. UI 路径（timeline / goal bubble / task chip）渲染出正确的动作名
  *   5. 语音播报走 MF.Actions.say()
  */
-const CDP = process.env.CDP_BASE || 'http://[::1]:9222';
-const wd = (t, ms = 8000) => Promise.race([t, new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), ms))]);
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const boot = require('./cdp-boot.cjs');
+const CDP = process.env.CDP_BASE || boot.DEFAULT_BASE;
+const wd = boot.wd;
+const sleep = boot.sleep;
 
 (async () => {
-  const tabs = await (await fetch(CDP + '/json')).json();
-  let p = tabs.find(x => x.type === 'page' && x.url.includes('8443'));
-  if (!p) p = tabs.find(x => x.type === 'page');
-  if (!p) { console.error('FATAL 无可用 page 标签'); process.exit(1); }
+  // 自举 HTTP 服务 + headless Chrome（不再依赖外部常驻实例）
+  await boot.ensure({ base: CDP });
 
-  const ws = new WebSocket(p.webSocketDebuggerUrl);
-  await wd(new Promise(r => (ws.onopen = r)));
-  let id = 0; const pend = new Map();
-  const consoleErrors = []; const failedReqs = [];
-  ws.onmessage = e => {
-    const m = JSON.parse(e.data);
-    if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
-    if (m.method === 'Runtime.exceptionThrown') {
-      const d = m.params.exceptionDetails || {};
-      consoleErrors.push((d.exception && d.exception.description) || d.text || 'unknown');
-    }
-    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
-      consoleErrors.push((m.params.args || []).map(a => a.value ?? a.description ?? '').join(' '));
-    }
-    if (m.method === 'Network.loadingFailed') failedReqs.push(m.params.errorText);
-    if (m.method === 'Network.responseReceived') {
-      const st = m.params.response.status;
-      const url = m.params.response.url || '';
-      if (st >= 400 && !/favicon\.ico$/.test(url)) failedReqs.push(`${st} ${url}`);
-    }
-  };
-  const send = (m, pr = {}) => wd(new Promise(r => { const n = ++id; pend.set(n, r); ws.send(JSON.stringify({ id: n, method: m, params: pr })); }));
-  const ev = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-    if (r.result && r.result.exceptionDetails) throw new Error('EVAL: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300));
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  };
+  const { ws, send, ev, errors: consoleErrors, failedReqs } = await boot.connect(CDP, { urlMatch: /8765|8443/ });
 
   await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
   await send('Page.reload', { ignoreCache: true });
@@ -138,5 +111,6 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   console.log('\nSUMMARY ' + JSON.stringify({ pass: R.pass, fail: R.fail }));
   ws.close();
+  boot.cleanup();
   process.exit(R.fail ? 1 : 0);
-})().catch(e => { console.error('FATAL', e.message); process.exit(1); });
+})().catch(e => { console.error('FATAL', e.message); boot.cleanup(); process.exit(1); });

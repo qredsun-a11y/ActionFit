@@ -51,13 +51,18 @@ node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验�
 
 ### headless（步骤 3）
 
-**脚本可自举，不需要手动开 Chrome。**
-`verify-pose-link.cjs` / `capture-landmarks.cjs` 会：
+**所有 headless 脚本都自带自举，不需要手动准备任何东西。**
+`verify-pose-link.cjs` / `capture-landmarks.cjs` / `verify-actions-refactor.cjs` /
+`verify-hit-criterion.cjs` 都调用共享模块 `cdp-boot.cjs`：
 
 1. 检查 `http://127.0.0.1:8765/index.html` 是否可达，不可达则用 `python -m http.server` 自启；
 2. 检查 CDP 端口，不可达则用 `--headless=new` 拉起一个临时 Chrome
    （带 `--use-fake-device-for-media-stream` 假摄像头、`--use-angle=swiftshader` 软件渲染）；
 3. 跑完自动清理临时进程。
+
+> **为什么必须自举**：后台任务起的长驻 Chrome **会被会话回收**（exit 127 是被回收的退出码，
+> 不是启动失败），靠外部常驻实例的脚本在会话切换后必然 `FATAL fetch failed`。
+> 自举 + 自清理是唯一稳定的做法。
 
 **手动开 Chrome 时**（要复用到别的脚本）：
 
@@ -122,6 +127,7 @@ node tools/qa/replay-detector.cjs --expect=none
 
 | 脚本 | 类型 | 用途 | 期望结果 |
 |---|---|---|---|
+| `cdp-boot.cjs` | 工具 | **共享自举模块**：`ensure()` 自起 HTTP 服务 + 临时 headless Chrome，`connect()` 返回最小 CDP 客户端，`cleanup()` 清理进程。被下面所有 headless 脚本复用 | — |
 | `test-gait-detect.cjs` | 单元 | 走/跑判定：真机实测标定值、距离/帧率/噪声鲁棒性、交叉误判、静止 | 失败 0 / 32 |
 | `test-jump-detect.cjs` | 单元 | jump 判定：13~25fps × 0.6~1.1s 周期、幅度边界、不跳反例 | 失败 0 / 10 |
 | `replay-detector.cjs` | 离线 | 真实骨架 fixture 重放判定（纯 Node，零浏览器零真人） | pass=12 fail=0（4 份站立 fixture） |
