@@ -25,7 +25,7 @@ const wd = (t, ms = 15000) => Promise.race([t, new Promise((_, j) => setTimeout(
 const INSTRUMENT = `(function(){
   var g = MF.App.game;
   if (window.__lv) return 'ALREADY';
-  window.__lv = { scoreLog: [], feedLog: [], hitLog: [], segLog: [], armed: true };
+  window.__lv = { scoreLog: [], feedLog: [], hitLog: [], segLog: [], obstacleLog: [], armed: true };
 
   // ① score setter 拦截：记录每一次分数变化（用于区分动作分 / 宝石分）
   var _score = g.score;
@@ -59,6 +59,18 @@ const INSTRUMENT = `(function(){
     window.__lv.hitLog.push({ t: Math.round(performance.now()), combo: combo, score: score });
     if (oh) return oh.apply(this, arguments);
   };
+
+  // ④ 撞障碍计数：撞障碍会把 combo 清零（game.js:242-243），
+  //    这是「combo 为何没累加」的归因依据 —— 没有它就无法区分
+  //    「combo 逻辑坏了」与「combo 被障碍正常打断」。
+  if (MF.Voice && !MF.Voice.__obsWrapped) {
+    MF.Voice.__obsWrapped = true;
+    var origObs = MF.Voice.hitObstacle ? MF.Voice.hitObstacle.bind(MF.Voice) : null;
+    MF.Voice.hitObstacle = function(){
+      window.__lv.obstacleLog.push({ t: Math.round(performance.now()), combo: g.combo });
+      if (origObs) return origObs.apply(null, arguments);
+    };
+  }
   return 'OK';
 })()`;
 
@@ -80,7 +92,8 @@ const SAMPLE = `(function(){
     currentScreen: MF.App.currentScreen,
     seg: seg ? seg.index : -1, segTotal: seg ? seg.total : null,
     segAction: seg ? seg.action : null,
-    segElapsed: seg ? +seg.duration - +g.segmentElapsed.toFixed(2) : null,
+    segElapsed: seg ? +g.segmentElapsed.toFixed(2) : null,     // 本段已过秒数
+    segRemain: seg ? +(seg.duration - g.segmentElapsed).toFixed(2) : null,
     combo: g.combo, score: g.score,
     target: d ? d.targetAction : null,
     hitsOk: g.hits ? g.hits.filter(function(h){return h.ok;}).length : 0,
@@ -138,21 +151,86 @@ const SAMPLE = `(function(){
   await ev(`(function(){var b=document.getElementById('mc-start-btn');if(b)b.click();return true;})()`);
 
   // ④ 等校准成功 → 关卡自动启动（countdown 3s → playing）
+  //    ⚠️ 校准要连续 8 帧几何合理（踝可见度≥0.35、躯干高为正且比例合理）。
+  //    用户站位没到位就一直不达标 —— 所以这里**先装取景指导浮层**，
+  //    让用户按提示调整（否则只能干等，误判成代码问题）。
   console.log('等待骨架校准（请保持全身入镜、静止站立）…');
+  await ev(`(function(){
+    var o=document.getElementById('lv-guide'); if(o)o.remove();
+    var b=document.createElement('div'); b.id='lv-guide';
+    b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;background:rgba(0,0,0,.88);color:#fff;font-family:monospace;padding:10px 14px;pointer-events:none;border-bottom:3px solid #7CFC00;';
+    b.innerHTML='<div id="lg-title" style="font-size:18px;font-weight:bold;color:#7CFC00;">正在校准骨架…</div>'+
+                '<div id="lg-detail" style="font-size:15px;color:#FFD700;margin-top:4px;line-height:1.5;"></div>';
+    (document.body||document.documentElement).appendChild(b);
+    window.__lgTick=setInterval(function(){
+      var d=MF.App.pose&&MF.App.pose.detector, lm=(d&&d.smoothLm)||[];
+      var t=document.getElementById('lg-title'), dd=document.getElementById('lg-detail');
+      if(!t) return;
+      if(d&&d.baseline){ t.textContent='✅ 基线已校准'; t.style.color='#7CFC00';
+        dd.textContent='躯干高 '+(d.baseline.torsoHeight*100).toFixed(1)+'% — 即将开始，请准备好动作'; return; }
+      if(!lm.length){ t.textContent='❌ 没看到人'; t.style.color='#FF6B6B';
+        dd.textContent='请站到摄像头前 1.5~2m，让头到脚踝完整入画'; return; }
+      function v(i){return lm[i]?((lm[i].visibility==null?1:lm[i].visibility)):0;}
+      function yy(i){return lm[i]?lm[i].y:null;}
+      var shY=(yy(11)+yy(12))/2, hipY=(yy(23)+yy(24))/2, ankY=(yy(27)+yy(28))/2;
+      var torso=hipY-shY, body=ankY-shY;
+      var ankVis=Math.min(v(27),v(28));
+      var yMax=0,yMin=1,xMax=0,xMin=1;
+      for(var i=0;i<33;i++){ if(lm[i]&&v(i)>0.3){ yMax=Math.max(yMax,lm[i].y); yMin=Math.min(yMin,lm[i].y);
+        xMax=Math.max(xMax,lm[i].x); xMin=Math.min(xMin,lm[i].x);} }
+      var msgs=[], ok=true;
+      if(ankVis<0.35){ ok=false; msgs.push('❌ 脚踝看不清('+ankVis.toFixed(2)+') → 后退 0.3~0.5m'); }
+      else msgs.push('✅ 脚踝可见('+ankVis.toFixed(2)+')');
+      if(!(torso>0.05)){ ok=false; msgs.push('❌ 躯干未成形 → 站定别动'); }
+      else if(torso<0.10){ ok=false; msgs.push('❌ 人太远 → 靠近到 1.5~2m'); }
+      else if(torso>0.45){ ok=false; msgs.push('❌ 人太近 → 后退 0.3~0.5m'); }
+      else msgs.push('✅ 距离合适(躯干'+(torso*100).toFixed(1)+'%)');
+      if(yMax>0.98){ ok=false; msgs.push('❌ 脚踝贴边(y='+yMax.toFixed(2)+') → 后退'); }
+      else msgs.push('✅ 全身在画内(y '+yMin.toFixed(2)+'~'+yMax.toFixed(2)+')');
+      t.textContent = ok ? '⏳ 校准中，请保持不动…' : '⚠️ 请调整站位';
+      t.style.color = ok ? '#FFD700' : '#FF6B6B';
+      dd.textContent = msgs.join(' | ');
+    },300);
+    return true;})()`);
+
   let st = null, calibOk = false;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 150; i++) {
     st = await ev(`(function(){var p=MF.App.pose||{},d=p.detector||{};
       return JSON.stringify({running:p.running,lm:(p.lastLandmarks||[]).length,
         th:d.baseline?+d.baseline.torsoHeight.toFixed(4):null,
+        streak:d._calibStreak||0,
         state:(MF.App.game||{}).state});})()`);
     if (st && /"th":[0-9.]/.test(st)) { calibOk = true; break; }
-    if (i % 6 === 0) console.log('  ' + st);
+    if (i % 10 === 0) console.log('  ' + st);
     await sleep(1000);
   }
   console.log('CALIB=' + st);
+  await ev(`(function(){if(window.__lgTick)clearInterval(window.__lgTick);var o=document.getElementById('lv-guide');if(o)o.remove();return true;})()`);
   if (!calibOk) { console.log('ABORT: 基线未校准（请确认人站在摄像头前 1.5~2m 全身入镜）'); ws.close(); process.exit(2); }
 
-  // ⑤ 测试辅助浮层（仅提示当前目标动作；不改动游戏逻辑）
+  // ⑤ targetAction 同步监控：精确测量「换段 → 检测器目标动作跟上」的延迟
+  //    （采样口径有 1 帧误差，改成直接监听两者的变化时刻）
+  await ev(`(function(){
+    var g = MF.App.game, d = MF.App.pose && MF.App.pose.detector;
+    if (!d) return 'NO_DETECTOR';
+    window.__lv.syncLog = [];
+    var lastSeg = g.segmentIndex, lastTarget = d.targetAction;
+    if (window.__lvSyncTimer) clearInterval(window.__lvSyncTimer);
+    window.__lvSyncTimer = setInterval(function(){
+      var seg = g.segmentIndex, tgt = d.targetAction;
+      if (seg !== lastSeg) {
+        window.__lv.syncLog.push({ what:'seg', seg:seg, t:Math.round(performance.now()) });
+        lastSeg = seg;
+      }
+      if (tgt !== lastTarget) {
+        window.__lv.syncLog.push({ what:'target', target:tgt, t:Math.round(performance.now()) });
+        lastTarget = tgt;
+      }
+    }, 50);
+    return 'OK';
+  })()`);
+
+  // ⑥ 测试辅助浮层（仅提示当前目标动作；不改动游戏逻辑）
   if (useOverlay) {
     await ev(`(function(){
       var o=document.getElementById('lv-overlay'); if(o)o.remove();
@@ -202,6 +280,9 @@ const SAMPLE = `(function(){
     var statsEl=document.getElementById('result-stats');
     return JSON.stringify({
       scoreLog: lv.scoreLog||[], feedLog: lv.feedLog||[], hitLog: lv.hitLog||[], segLog: lv.segLog||[],
+      obstacleLog: lv.obstacleLog||[],
+      syncLog: lv.syncLog||[],
+      currentScreen: MF.App.currentScreen,
       finalScore: g.score, finalCombo: g.combo,
       hits: g.hits||[],
       state: g.getState?g.getState():null,
@@ -218,7 +299,7 @@ const SAMPLE = `(function(){
     });
   })()`) || '{}');
 
-  await ev(`(function(){if(window.__lvTick)clearInterval(window.__lvTick);var o=document.getElementById('lv-overlay');if(o)o.remove();return true;})()`);
+  await ev(`(function(){if(window.__lvTick)clearInterval(window.__lvTick);if(window.__lvSyncTimer)clearInterval(window.__lvSyncTimer);var o=document.getElementById('lv-overlay');if(o)o.remove();return true;})()`);
 
   // ================= 对账与判定 =================
   const checks = [];
@@ -269,9 +350,22 @@ const SAMPLE = `(function(){
   // C5 换段后可再计分（多段各自有命中）
   const hitSegs = Object.keys(perSeg).length;
   add('C5 换段后可再次计分', hitSegs >= 2, `有命中的段数 ${hitSegs}`);
-  // C6 combo 累加
-  const maxCombo = Math.max(0, ...dump.hitLog.map(h => h.combo || 0));
-  add('C6 combo 连击累加', maxCombo >= 2, `最高 combo ${maxCombo}`);
+  // C6 combo 连击累加（撞障碍会清零 —— 这是设计，不能简单要求 combo≥2）
+  //   正确判据：每次加分的 combo 要么比上次 +1（连击延续），
+  //   要么归 1（被撞障碍打断，且必须有障碍事件佐证）。
+  const hitCombos = okHits.map(f => f.comboAfter);
+  const comboBreaks = [];
+  for (let i = 1; i < hitCombos.length; i++) {
+    const c = hitCombos[i], prev = hitCombos[i - 1];
+    if (c !== prev + 1 && c !== 1) comboBreaks.push(`第${i + 1}次 combo=${c}（上次 ${prev}）`);
+  }
+  const resets = hitCombos.filter((c, i) => i > 0 && c === 1).length;
+  const obstacleCount = (dump.obstacleLog || []).length;
+  add('C6 combo 累加规则正确（+1 延续 / 障碍归 1）', comboBreaks.length === 0,
+    `combo 序列 [${hitCombos.join(',')}]，归零 ${resets} 次，撞障碍 ${obstacleCount} 次` +
+    (comboBreaks.length ? '；异常：' + comboBreaks.join('; ') : ''));
+  add('C6b combo 归零次数不超过撞障碍次数', resets <= obstacleCount,
+    `combo 归零 ${resets} 次 vs 撞障碍 ${obstacleCount} 次（归零必须由障碍解释）`);
   // C7 onHit 回调次数 == 有效命中数
   add('C7 onHit 回调与加分次数一致', dump.hitLog.length === okHits.length, `onHit ${dump.hitLog.length} vs 加分 ${okHits.length}`);
   // C8 段推进准时
@@ -284,9 +378,34 @@ const SAMPLE = `(function(){
     if (next && Math.abs(actual - segLog[i].dur) > 1.5) durErrs.push(`seg${segLog[i].seg}: 实测${actual.toFixed(1)}s vs 配置${segLog[i].dur}s`);
   }
   add('C8 段推进准时（误差 ≤1.5s）', durErrs.length === 0, durErrs.length ? durErrs.join('; ') : `${segLog.length} 段全部准时`);
-  // C9 目标动作限定与段一致
-  const tgtBad = samples.filter(s => s.state === 'playing' && s.segAction && s.target && s.target !== s.segAction);
-  add('C9 目标动作限定与段一致', tgtBad.length === 0, `不一致采样 ${tgtBad.length} 次`);
+  // C9 目标动作限定与段一致 —— 用「变化时刻」精确判定同步延迟
+  //   换段后 main.js 的 _updateHud（150ms 轮询）会把新段目标同步给 Pose，
+  //   允许有轮询级延迟，但不能出现「长时间不同步」。
+  const syncLog = dump.syncLog || [];
+  const segEvents = syncLog.filter(e => e.what === 'seg');
+  const tgtEvents = syncLog.filter(e => e.what === 'target');
+  const syncLags = [];
+  for (const se of segEvents) {
+    // 找该次换段之后第一个 target 变化事件
+    const nxt = tgtEvents.find(te => te.t >= se.t);
+    const lag = nxt ? (nxt.t - se.t) : (syncLog.length ? (syncLog[syncLog.length - 1].t - se.t) : 0);
+    syncLags.push({ seg: se.seg, lag });
+  }
+  const maxLag = syncLags.length ? Math.max(...syncLags.map(x => x.lag)) : 0;
+  const LAG_LIMIT = 600;   // _updateHud 轮询 150ms + 渲染抖动，600ms 内跟上即合格
+  const lagBad = syncLags.filter(x => x.lag > LAG_LIMIT);
+  add('C9 换段后目标动作同步延迟 ≤600ms', lagBad.length === 0,
+    `换段 ${segEvents.length} 次，最大延迟 ${maxLag}ms；各段延迟 ${syncLags.map(x => x.seg + ':' + x.lag + 'ms').join(' ')}`);
+  // 同步后目标必须与该段动作一致（取最后一个**有效段**；关卡结束时 segmentIndex
+  // 会越界到 totalSegs 触发 _finish，那不是一段）
+  const totalSegCount = dump.levelSeq ? dump.levelSeq.length : 0;
+  const validSegEvents = segEvents.filter(e => e.seg < totalSegCount);
+  const lastValidSeg = validSegEvents.length ? validSegEvents[validSegEvents.length - 1].seg : -1;
+  const lastTarget = tgtEvents.length ? tgtEvents[tgtEvents.length - 1].target : null;
+  const expectTarget = dump.levelSeq && dump.levelSeq[lastValidSeg] ? dump.levelSeq[lastValidSeg].action : null;
+  add('C9b 同步后的目标动作 == 该段动作', lastTarget === expectTarget,
+    `最后有效段 seg${lastValidSeg} 目标=${lastTarget}，期望=${expectTarget}` +
+    (segEvents.length > validSegEvents.length ? `（另有 ${segEvents.length - validSegEvents.length} 次越界段号，为关卡结束信号，非缺陷）` : ''));
   // C10 结算页分数一致
   add('C10 结算页分数与实际分一致', String(dump.domScore) === String(dump.finalScore), `DOM=${dump.domScore} vs 实际=${dump.finalScore}`);
   // C11 星级正确
@@ -298,8 +417,11 @@ const SAMPLE = `(function(){
   add('C11 星级与命中率一致', domStarCount === expStars, `DOM=${dump.domStars}(${domStarCount}星) vs 期望 ${expStars}星（命中段 ${hitSegSet.size}/${totalSegs} = ${(rate * 100).toFixed(0)}%）`);
   const statRate = (dump.domStats || '').match(/完成率\s*(\d+)%/);
   add('C11b 结算页完成率 ≤100%', !statRate || Number(statRate[1]) <= 100, `结算页「${(dump.domStats || '').replace(/\s+/g, ' ').trim()}」`);
-  // C12 存档写入
-  add('C12 最高分存档已写入', !!(dump.best && Number(dump.best.score) === Number(dump.finalScore)), `levelBest=${JSON.stringify(dump.best)}`);
+  // C12 最高分存档（setLevelBest **只升不降**：低于历史最高时不覆盖）
+  const bestScore = dump.best ? Number(dump.best.score) : null;
+  add('C12 最高分存档已写入且只升不降',
+    bestScore != null && bestScore >= Number(dump.finalScore),
+    `levelBest=${JSON.stringify(dump.best)}，本次 ${dump.finalScore}（本次低于历史最高时不覆盖是正确设计）`);
   // C13 通关后摄像头已停
   add('C13 通关后摄像头已停止', dump.poseRunning === false, `pose.running=${dump.poseRunning}`);
   // C14 结算页可见
@@ -317,7 +439,7 @@ const SAMPLE = `(function(){
   const outFile = path.join(__dirname, 'verify-level-scoring.json');
   fs.writeFileSync(outFile, JSON.stringify({
     ts: new Date().toISOString(), levelId,
-    checks, dump, summary: { pass: checks.length - bad, fail: bad },
+    checks, dump, samples, summary: { pass: checks.length - bad, fail: bad },
   }, null, 2));
   console.log('RESULT_FILE=' + outFile);
 
