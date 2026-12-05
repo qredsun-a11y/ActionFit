@@ -34,12 +34,12 @@
 
       this.score = 0;
       this.combo = 0;
-      this.hits = [];                  // [{ action, ts }]
+      this.hits = [];                  // [{ action, ts, ok, seg }]
 
       this._rafId = null;
       this._lastTick = 0;
-      this._lastActionAction = null;   // 上一个被回调的动作（去重）
       this._activeAction = null;       // 当前识别到的动作
+      this._scoredSegs = new Set();     // 已计分的段号（每段最多计一次分）
 
       // 角色渲染
       this._charPose = 'idle';         // 当前动画姿态
@@ -95,8 +95,9 @@
       this.gemSpawnTimer = 0;
       this._inAir = false;
       this._airTimer = 0;
-      this._lastActionAction = null;
       this._activeAction = null;
+      // 🔧 已计分的段号集合（每段最多计一次分，见 feedAction）
+      this._scoredSegs = new Set();
       this.countdownRemain = 3;
       this.countdownPhase = 0;
       this._last3Warned = false;
@@ -116,7 +117,12 @@
     }
 
     stop() {
-      this.state = STATE.IDLE;
+      // 🔧 只停循环，**不改业务状态**（2026-12-05 真机通关验证发现）。
+      //   原来这里 `this.state = STATE.IDLE`，会把 _finish() 设的 RESULT 覆盖掉：
+      //   _onGameResult → _stopPoseIfRunning() → game.stop()
+      //   → 结果 `getState() === 'result'` 永远为 false，
+      //     _updateHud() 里的 `if (state === RESULT)` 分支永远走不到。
+      //   状态重置由 loadLevel() 负责（进下一关时会把 state 置回 IDLE）。
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
     }
@@ -125,18 +131,23 @@
     feedAction(actionType, confidence, duration) {
       if (this.state !== STATE.PLAYING) return;
       this._activeAction = actionType;
-      // 防抖：同一动作在一个 segment 内只触发一次计分（避免连续命中一直加 combo）
-      if (this._lastActionAction === actionType) return;
-      this._lastActionAction = actionType;
 
       const seg = this._currentSegment();
       if (!seg) return;
       if (seg.action === actionType) {
+        // 🔧 同段只计一次分（2026-12-05 真机通关验证发现）。
+        //   原实现用 `_lastActionAction`（按动作 id）做防抖，但它会被 'none' 打断 ——
+        //   识别在「命中↔none」之间抖动时，同一段能反复计分，
+        //   实测一段内计 32~84 次，combo 与分数严重虚高，
+        //   且与 _finish() 的 maxScore 口径（每段命中一次、combo 随段序递增）矛盾。
+        //   改为按 **段号** 去重：同一段无论做几次动作，只计第一次分。
+        if (this._scoredSegs.has(this.segmentIndex)) return;
+        this._scoredSegs.add(this.segmentIndex);
         this.combo += 1;
         const base = 10;
         const bonus = Math.min(this.combo - 1, 5) * 2;
         this.score += base + bonus;
-        this.hits.push({ action: actionType, ts: performance.now(), ok: true });
+        this.hits.push({ action: actionType, ts: performance.now(), ok: true, seg: this.segmentIndex });
         this._charPose = actionType;
         this._spawnHitParticles();
         if (MF.Avatar3D && MF.Avatar3D.isEnabled()) MF.Avatar3D.flashHit();
@@ -144,7 +155,7 @@
         if (MF.Voice) MF.Voice.hit(this.combo);
       } else {
         // 不匹配动作不语音播报（避免用户做错时被训斥）
-        this.hits.push({ action: actionType, ts: performance.now(), ok: false });
+        this.hits.push({ action: actionType, ts: performance.now(), ok: false, seg: this.segmentIndex });
       }
     }
 
@@ -288,7 +299,7 @@
       if (this.segmentElapsed >= seg.duration) {
         this.segmentIndex += 1;
         this.segmentElapsed = 0;
-        this._lastActionAction = null; // 换 segment 重置防抖
+        // 🔧 换段不用再重置防抖字段：计分去重改为按段号（_scoredSegs），天然互不影响
         this._last3Warned = false;     // 新段落允许再次播报「最后3秒」
         // 播报下一个 segment 的动作
         const next = this._currentSegment();
@@ -321,7 +332,14 @@
       }, 0);
       const hitCount = this.hits.filter(h => h.ok).length;
       const totalSegs = this.level.sequence.length;
-      const rate = hitCount / totalSegs;
+      // 🔧 完成率封顶（2026-12-05 真机通关验证发现）：
+      //   hitCount 按**事件**计数，而同段内理论上只计一次分，
+      //   但历史上（防抖被 'none' 打断时）同段可能计多次 → hitCount > totalSegs
+      //   → 结算页显示「完成率 111%」。这里按**段去重**统计并封顶，保证 ≤100%。
+      const hitSegs = new Set();
+      for (const h of this.hits) if (h.ok && h.seg != null) hitSegs.add(h.seg);
+      const hitSegCount = hitSegs.size;
+      const rate = totalSegs ? Math.min(1, hitSegCount / totalSegs) : 0;
       let stars = 0;
       if (rate >= 0.9) stars = 3;
       else if (rate >= 0.7) stars = 2;
@@ -331,7 +349,8 @@
         score: this.score,
         maxScore,
         stars,
-        hitCount,
+        hitCount: hitSegCount,
+        hitEventCount: hitCount,
         totalSegs,
         rate,
         duration: this.elapsed,
