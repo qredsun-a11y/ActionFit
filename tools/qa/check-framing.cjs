@@ -43,21 +43,24 @@ const wd = (t, ms = 10000) => Promise.race([t, new Promise((_, j) => setTimeout(
     await sleep(600);
   }
   const s = worst.s;
+  // 判据与 verify-all-actions-v5.cjs 保持一致：
+  // 主判据 = 人体比例（踝在画面内留余量 + 躯干高在合理区间）；
+  // 可见度仅作辅助下限（≥0.25），不拿 0.5 当硬门槛 —— 可见度受光线影响大，容易误杀。
   const checks = [
     { name: '骨架有输出', ok: s.lm >= 30, val: s.lm + ' 点' },
-    { name: '踝可见度 ≥0.5', ok: (s.ank ?? 0) >= 0.5, val: s.ank },
-    { name: '踝未出画 (y≤1.0)', ok: s.ankleY <= 1.0, val: s.ankleY },
-    { name: '躯干高 0.15~0.40', ok: s.th != null && s.th >= 0.15 && s.th <= 0.40, val: s.th + '（人太近/太远）' },
+    { name: '踝在画面内留余量 (y≤0.98)', ok: s.ankleY <= 0.98, val: s.ankleY },
+    { name: '躯干高 0.10~0.45', ok: s.th != null && s.th >= 0.10 && s.th <= 0.45, val: s.th + '（太近=脚踝被裁/太远=分辨率不足）' },
+    { name: '腿部可见度 ≥0.25', ok: (s.ank ?? 0) >= 0.25, val: s.ank },
   ];
   console.log('─'.repeat(72));
   let bad = 0;
   for (const c of checks) { console.log(`${c.ok ? 'OK  ' : 'FAIL'} ${c.name}  → ${c.val}`); if (!c.ok) bad++; }
   if (bad) {
     console.log('\n未达标。建议：');
-    if ((s.ank ?? 0) < 0.5) console.log('  · 踝可见度低 → 人离摄像头太近，脚踝贴近画面底边被裁 → 后退 0.3~0.5m');
-    if (s.ankleY > 1.0) console.log('  · 踝关键点已出画 → 明显太近 → 后退到 1.8~2m');
-    if (s.th != null && s.th > 0.40) console.log('  · 躯干高偏大 → 人太近 → 后退到 1.8~2m');
-    if (s.th != null && s.th < 0.15) console.log('  · 躯干高偏小 → 人太远或只露上半身 → 靠近到 1.5~2m');
+    if (s.ankleY > 0.98) console.log('  · 踝贴边/出画 → 后退 0.3~0.5m');
+    if (s.th != null && s.th > 0.45) console.log('  · 躯干高偏大 → 人太近 → 后退到 1.8~2m');
+    if (s.th != null && s.th < 0.12) console.log('  · 躯干高偏小 → 人太远或只露上半身 → 靠近到 1.5~2m');
+    if ((s.ank ?? 0) < 0.25) console.log('  · 腿部可见度过低 → 可能是光线不足或脚部被遮挡');
   } else {
     console.log('\n取景达标，可执行回归测试：node tools/qa/verify-all-actions-v5.cjs 12');
   }

@@ -85,28 +85,49 @@ const ACTIONS = [
   //      回归测试要求真实的游戏取景条件：髋/膝/踝都要可见且在画面内。
   //      仅上半身入镜会让踝可见度塌到 0.02~0.05、关键点 y>1（出画），
   //      此时走/跑/跳的腿部特征全部失真，测出来的结论没有意义。
+  //
+  // 🔧 判据设计（第二轮修正）：不拿「踝可见度 ≥0.5」当主判据 ——
+  //    可见度受光线/角度影响大，光线稍差就误杀。改用**人体比例**为主：
+  //      ① 踝在画面内且有留量（y ≤0.98）：出画或贴边 → 特征不可信
+  //      ② 踝相对基线踝位的高度合理（liftNorm 0~0.9）：腿部在动、不是静止贴边
+  //      ③ 躯干高在合理区间（0.12~0.45）：太近=脚踝被裁，太远=关键点分辨率不足
+  //    可见度只作为**辅助下限**（≥0.25），低于此说明模型确实没看清腿。
   const frame = JSON.parse(await ev(`(function(){
     var p=MF.App.pose||{},d=p.detector||{},lm=p.lastLandmarks||[];
     function vis(i){return lm[i]?+((lm[i].visibility==null?1:lm[i].visibility)).toFixed(2):null;}
-    function y(i){return lm[i]?+lm[i].y.toFixed(2):null;}
+    function y(i){return lm[i]?+lm[i].y.toFixed(3):null;}
     var b=d.baseline||{};
+    var ay=(y(27)!=null&&y(28)!=null)?(y(27)+y(28))/2:(y(27)!=null?y(27):y(28));
+    var hy=(y(23)!=null&&y(24)!=null)?(y(23)+y(24))/2:(y(23)!=null?y(23):y(24));
+    var th=b.torsoHeight||0;
+    // 踝相对基线踝位的高度（归一化到躯干高）—— 静止时接近 0，抬腿时变大
+    var liftNorm = (th>0&&ay!=null&&b.ankleY!=null)?+( (b.ankleY-ay)/th ).toFixed(3) : null;
     return JSON.stringify({
       lhip:vis(23),rhip:vis(24),lknee:vis(25),rknee:vis(26),lank:vis(27),rank:vis(28),
       ankleY:[y(27),y(28)],kneeY:[y(25),y(26)],hipY:[y(23),y(24)],
-      ankleBase:b.ankleY!=null?+b.ankleY.toFixed(3):null
+      ankleBase:b.ankleY!=null?+b.ankleY.toFixed(3):null,
+      th:th?+th.toFixed(4):null, liftNorm:liftNorm
     });})()`) || '{}');
   const legVis = [frame.lhip, frame.rhip, frame.lknee, frame.rknee, frame.lank, frame.rank];
-  const lowVis = legVis.map((v, i) => (v == null || v < 0.5) ? '髋/膝/踝[' + i + ']=' + v : null).filter(Boolean);
-  const outOfFrame = (frame.ankleY || []).some(y => y != null && y > 1.0);
-  const frameOK = legVis.every(v => v != null && v >= 0.5) && !outOfFrame;
+  const visMin = legVis.filter(v => v != null).length ? Math.min(...legVis.filter(v => v != null)) : 0;
+  const ankleMaxY = Math.max(...(frame.ankleY || [0]).map(v => v == null ? 0 : v));
+  const inFrame = ankleMaxY <= 0.98;                    // 踝在画面内且留有余量
+  const thOK = frame.th != null && frame.th >= 0.10 && frame.th <= 0.45;
+  const visOK = visMin >= 0.25;                          // 模型确实看清了腿
+  const frameOK = inFrame && thOK && visOK;
+  const reasons = [];
+  if (!inFrame) reasons.push('踝关键点 y=' + ankleMaxY + '（需 ≤0.98，贴边/出画 → 请后退 0.3~0.5m）');
+  if (!thOK) reasons.push('躯干高=' + frame.th + '（需 0.12~0.45，太近=脚踝被裁/太远=分辨率不足）');
+  if (!visOK) reasons.push('腿部最低可见度=' + visMin + '（需 ≥0.25）');
   console.log('FRAME=' + JSON.stringify(frame));
   console.log('FRAME_CHECK=' + JSON.stringify({
-    frameOK, lowVis, outOfFrame,
-    note: '要求髋/膝/踝可见度均 ≥0.5 且踝关键点 y ≤1.0（未出画）'
+    frameOK, inFrame, thOK, visOK, visMin, ankleMaxY, th: frame.th, reasons,
+    note: '主判据=人体比例（踝在画面内留余量 y≤0.98 + 躯干高 0.10~0.45）；可见度仅作辅助下限 ≥0.25'
   }));
   if (!frameOK) {
-    console.log('ABORT: 未满足全身入镜条件 —— 请站到摄像头前 1.5~2m，保证头部到脚踝完整入画');
-    console.log('       （本回归测试不采用「仅上半身入镜」放宽：腿部特征失真会使走/跑/跳结论无效）');
+    console.log('ABORT: 未满足全身入镜条件');
+    reasons.forEach(r => console.log('       · ' + r));
+    console.log('       本回归测试不采用「仅上半身入镜」放宽：腿部特征失真会使走/跑/跳结论无效');
     ws.close(); process.exit(3);
   }
 

@@ -20,3 +20,9 @@ Thumbs.db
 
 # WorkBuddy 工作记忆与工具数据
 .workbuddy/
+
+# 代码图谱工具的本地数据库与进程文件
+.codegraph/
+
+# Trae 工具自带的 skill 定义（非项目资产）
+.trae/skills/
