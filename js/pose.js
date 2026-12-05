@@ -76,6 +76,22 @@
       this._lastAnkleLiftL = 0;
       this._lastAnkleLiftR = 0;
 
+      // 🔧 步态分析（走/跑区分）
+      // 🔴 两轮真机采集（8 段 × 12s，2026-12-05）标定结论：
+      //   抬腿幅度 avgLiftNorm（归一化到躯干高）：
+      //     walk 0.031 / 0.079 / 0.091 / 0.102      run 0.208 / 0.275 / 0.346 / 0.499
+      //     → 两轮一致分离，阈值 0.15 两侧余量约 ±0.05
+      //   节奏 flipHz（左右踝交替翻转频率）：
+      //     walk ≤1.91   run ≥2.22 → 阈值 2.05，但受帧率量化影响（13fps 时时间戳分辨率
+      //     77ms），只能作辅助确认，不能单独当主判据。
+      //   髋部方差 hipVarNorm：与原阈值量级差 30 倍，恒不命中，已弃用。
+      this._gaitSamples = [];   // {t, l, r} 步态窗口样本（最近 _gaitWinMs 内）
+      this._flipTimes = [];     // 左右踝交替翻转的时间戳
+      this._flipIntervals = []; // 相邻翻转的时间间隔（秒），用于中位数估步频
+      this._flipSign = 0;       // 当前交替方向（+1 左高 / -1 右高 / 0 未定）
+      this._gaitWinMs = 3000;   // 步态统计窗口（3s：覆盖 ≥3 个步频周期，抬腿均值更稳）
+      this._lastGait = null;    // 最近一次步态特征快照（调试/观测台用）
+
       // 帧时间
       this._lastTs = 0;
       this._frameSkip = 0;
@@ -91,6 +107,15 @@
       this._runCounter = 0;
       this._walkCounter = 0;
       this._calibStreak = 0;   // 🔧 连续稳定帧计数（基线校准用）
+      this._hipPeakY = null;   // 🔧 跳跃极值追踪
+      this._hipRiseFrom = 0;
+      this._jumpHoldUntil = 0; // 🔧 跳跃状态锁存截止时间
+      // 🔧 步态状态一并清空，避免上一次动作的抬腿/翻转特征污染下一次判定
+      this._gaitSamples.length = 0;
+      this._flipTimes.length = 0;
+      this._flipIntervals.length = 0;
+      this._flipSign = 0;
+      this._lastGait = null;
     }
 
     /** 设置只判的目标动作；传 null 恢复全量识别 */
@@ -104,6 +129,14 @@
       // 切换目标后第一帧就误判"已稳定"并触发 onAction（实测 armstretch 0.08s 命中 157 次）。
       // 置为 null 表示"尚未开始计时"，_applyDebounce 会用当前 ts 作为起点。
       this.actionStableSince = null;
+      // 🔧 清空步态窗口：切换目标时，上一段的抬腿/翻转特征会残留在新窗口里，
+      // 导致新段开头出现 ~1s 的误判（例如跑段残留让走段开头误判为走）。
+      // 步态特征只服务于走/跑，故任何目标切换都重置。
+      this._gaitSamples.length = 0;
+      this._flipTimes.length = 0;
+      this._flipIntervals.length = 0;
+      this._flipSign = 0;
+      this._lastGait = null;
     }
 
     /** 每帧喂入 landmarks（镜像后的 {x,y,z,visibility}[]） */
@@ -230,18 +263,43 @@
       if (this._hipYHistory.length > 10) this._hipYHistory.shift();
       if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
 
-      // 跳跃脉冲量（无论是否目标都消耗冷却，保持状态一致）
+      // 跳跃检测（无论是否目标都消耗冷却，保持状态一致）
+      // 🔧 重写（2026-12-05 真机八动作验证发现，jump 从未真机命中过）：
+      // 原实现有两重致命问题：
+      //  ① 用 _hipYHistory 固定偏移 [0]/[3]/[5] 算 rise/fall，要求跳跃顶点恰好落在
+      //     index3，概率极低；且 10 帧窗口在手机 15~25fps 下仅覆盖 0.4~0.67s，
+      //     装不下一个完整跳跃周期（起跳→顶点→落地约 0.6~1.0s）。
+      //  ② jumpFired 是单帧脉冲，而 onAction 要求动作连续稳定 300ms 才触发 ——
+      //     脉冲下一帧即回落 NONE，currentAction 被重置，duration 永远攒不满 → 恒不命中。
+      // 改为「髋部极值追踪 + 时间锁存」：顶点位置任意可判定，且跳跃状态保持一段时间，
+      // 让防抖能攒够 300ms。
       let jumpFired = false;
-      if (this._hipYHistory.length >= 6 && this._jumpCooldown === 0) {
-        const rise = this._hipYHistory[0] - this._hipYHistory[3];  // 上升幅度
-        const fall = this._hipYHistory[3] - this._hipYHistory[5];  // 下降幅度
-        if (rise > torsoH * 0.2 && fall > torsoH * 0.15) {
-          this._jumpCooldown = 30;
+      if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
+      if (this._hipPeakY == null) {
+        this._hipPeakY = midHipY;
+        this._hipRiseFrom = midHipY;
+      } else if (midHipY < this._hipPeakY) {
+        // 仍在上升（y 越小 = 位置越高）：更新峰值
+        this._hipPeakY = midHipY;
+      } else {
+        // 已过顶点，正在回落：与峰值比较
+        const riseAmt = this._hipRiseFrom - this._hipPeakY;  // 上升幅度（正）
+        const dropAmt = midHipY - this._hipPeakY;           // 回落幅度（正）
+        if (riseAmt > torsoH * 0.2 && dropAmt > torsoH * 0.15 && this._jumpCooldown === 0) {
+          this._jumpCooldown = 15;
+          this._jumpHoldUntil = ts + 700;   // 跳跃状态保持 700ms
           jumpFired = true;
         }
+        // 重置追踪：从当前点重新开始
+        this._hipPeakY = midHipY;
+        this._hipRiseFrom = midHipY;
       }
+      // 时间锁存：起跳后的一段时间内持续判定为 jump，保证防抖能攒够 300ms
+      const jumpActive = jumpFired || (this._jumpHoldUntil != null && ts < this._jumpHoldUntil);
+
 
       // 骨盆方差 + 脚踝抬升（走/跑判定基础）
+      // 🔧 hipVarNorm 保留仅作诊断，不再参与走/跑判定（真机证明该特征量级对不上阈值）
       let hipVarNorm = 0, midAnkleLift = 0;
       if (this._hipYHistory.length >= 6) {
         const mean = avg(this._hipYHistory);
@@ -253,6 +311,9 @@
       const ankleLiftL = b.ankleY - lm[L.LEFT_ANKLE].y;  // 当前帧左脚抬升量
       const ankleLiftR = b.ankleY - lm[L.RIGHT_ANKLE].y;
       midAnkleLift = (ankleLiftL + ankleLiftR) / 2;
+
+      // 🔧 步态特征更新（与 target 无关，始终更新，保证切换目标后能立即判定）
+      this._updateGait(ts, ankleLiftL, ankleLiftR, torsoH);
 
       // 1. 蹲
       if (want(ACTION.SQUAT)) {
@@ -280,11 +341,97 @@
       }
 
       // 4. 跳跃 / 跑 / 走
-      if (want(ACTION.JUMP) && jumpFired) return ACTION.JUMP;
-      if (want(ACTION.RUN) && hipVarNorm > 0.015 && midAnkleLift > torsoH * 0.15) return ACTION.RUN;
-      if (want(ACTION.WALK) && hipVarNorm > 0.003 && midAnkleLift > torsoH * 0.05) return ACTION.WALK;
+      if (want(ACTION.JUMP) && jumpActive) return ACTION.JUMP;
+
+      // 🔧 走/跑判定（两轮真机采集标定，8 段全部正确）
+      // 主判据 = 抬腿幅度 avgLiftNorm（阈值 0.15；实测 walk ≤0.102 / run ≥0.208）
+      // 辅助     = 步频 flipHz（阈值 2.05；实测 walk ≤1.91 / run ≥2.22，帧率量化使其只能辅助）
+      if (want(ACTION.RUN) || want(ACTION.WALK)) {
+        const G = this._gaitFeatures(torsoH);
+        this._lastGait = G;
+        // 需要 ≥1.5s 步态数据、≥12 帧样本才敢判别，避免起步窗口填充期误判
+        if (G.spanS >= 1.5 && G.frames >= 12) {
+          const stepping = G.lastFlipAgeMs < 1600 && G.avgLiftNorm > 0.04;  // 确实在踏步
+          const high = G.avgLiftNorm >= 0.15;                                // 抬腿高 → 跑
+          const mid = G.avgLiftNorm >= 0.12;                                 // 抬腿中等
+          const fast = G.flipHz >= 2.05;                                     // 节奏快 → 跑
+          // 跑：抬腿明显高；或抬腿中等但节奏很快（低抬腿快踏）
+          if (want(ACTION.RUN) && stepping && (high || (fast && mid))) return ACTION.RUN;
+          // 走：抬腿不高且确有规律交替。fast 不作为排除条件 —— 玩家走得偏快时
+          //   仍应判走，否则 walk 段（关卡 1~5 关大量出现）会频繁丢分。
+          if (want(ACTION.WALK) && stepping && !high && G.flipHz >= 0.35) return ACTION.WALK;
+        }
+      }
 
       return ACTION.NONE;
+    }
+
+    /** 步态特征更新：左右踝交替翻转（带死区抑制抖动）+ 窗口采样
+     *  🔧 真机数据表明「髋部起伏方差」无法区分走/跑，改为跟踪踝部交替节奏。
+     */
+    _updateGait(ts, liftL, liftR, torsoH) {
+      const d = liftL - liftR;                 // 左右踝抬升差
+      const deadband = torsoH * 0.06;          // 死区：差值太小时不翻转，避免噪声抖动被计成高频率
+      if (this._flipSign === 0) {
+        if (Math.abs(d) > deadband) this._flipSign = d > 0 ? 1 : -1;
+      } else if (Math.abs(d) > deadband && ((d > 0) !== (this._flipSign > 0))) {
+        this._flipSign = d > 0 ? 1 : -1;
+        this._flipTimes.push(ts);
+        // 记录相邻翻转间隔，供中位数估步频（抗单次噪声翻转）
+        const n = this._flipTimes.length;
+        if (n >= 2) {
+          const interval = (this._flipTimes[n - 1] - this._flipTimes[n - 2]) / 1000;
+          if (interval > 0.12 && interval < 2.5) {
+            this._flipIntervals.push(interval);
+            while (this._flipIntervals.length > 8) this._flipIntervals.shift();
+          }
+        }
+      }
+      this._gaitSamples.push({ t: ts, l: liftL, r: liftR });
+      const win = this._gaitWinMs;
+      while (this._gaitSamples.length && ts - this._gaitSamples[0].t > win) this._gaitSamples.shift();
+      while (this._flipTimes.length && ts - this._flipTimes[0] > win) this._flipTimes.shift();
+    }
+
+    /** 步态特征计算（走/跑判别用） */
+    _gaitFeatures(torsoH) {
+      const S = this._gaitSamples;
+      const out = {
+        flips: 0, flipHz: 0, flipHzWin: 0, avgLift: 0, avgLiftNorm: 0,
+        spanS: 0, frameHz: 0, frames: S.length, lastFlipAgeMs: Infinity, hipVarNorm: 0,
+      };
+      if (S.length < 4) return out;
+      const t0 = S[0].t, t1 = S[S.length - 1].t;
+      const spanS = (t1 - t0) / 1000;
+      out.spanS = spanS;
+      if (spanS <= 0) return out;
+      out.frameHz = (S.length - 1) / spanS;
+      // 只统计落在样本窗口内的翻转，避免窗口填充期频率被高估
+      let flips = 0, lastFlip = -Infinity;
+      for (const ft of this._flipTimes) {
+        if (ft >= t0) { flips++; if (ft > lastFlip) lastFlip = ft; }
+      }
+      out.flips = flips;
+      out.flipHzWin = flips / spanS;           // 窗口计数口径（仅诊断用，量化误差大）
+      // 🔧 步频主口径：最近 5 个「翻转间隔」的中位数。
+      //   「窗口内翻转数 / 窗口长度」在 13fps 下量化步长 0.33Hz，会让阈值附近的判定抖动；
+      //   间隔中位数直接用相邻翻转的真实时间差，抗噪且分辨率高。
+      const iv = this._flipIntervals;
+      if (iv.length >= 3) {
+        const arr = iv.slice(-5).sort((a, b) => a - b);
+        const med = arr[Math.floor(arr.length / 2)];
+        out.flipHz = med > 0 ? 1 / med : 0;
+      } else {
+        out.flipHz = out.flipHzWin;
+      }
+      out.lastFlipAgeMs = flips > 0 ? (t1 - lastFlip) : Infinity;
+      let sumL = 0, sumR = 0;
+      for (const s of S) { sumL += s.l; sumR += s.r; }
+      const avgL = sumL / S.length, avgR = sumR / S.length;
+      const avgLift = Math.max(avgL, avgR);   // 取抬得更高的那条腿，容忍左右不对称
+      out.avgLift = avgLift;
+      out.avgLiftNorm = torsoH > 0 ? avgLift / torsoH : 0;
+      return out;
     }
 
     _applyDebounce(action, ts) {
