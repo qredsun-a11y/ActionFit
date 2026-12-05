@@ -24,6 +24,15 @@
     bothraise: '双臂上举',
   };
 
+  // 动作 → 差异化口令（播报用）
+  // 🔧 走/跑在识别上靠「抬腿幅度 + 左右交替节奏」区分，光说动作名玩家不知道差别在哪，
+  //   实测按「原地踏步」提示做时抬腿幅度可低到 0.03 躯干高以下（判不出走）。
+  //   提示要明确给出与「跑」的差异：走=中等抬腿+平稳节奏，跑=高抬腿+快节奏。
+  const ACTION_HINT = {
+    walk: '抬腿到中等高度，节奏平稳',
+    run: '抬腿要高，节奏要快',
+  };
+
   const Voice = {
     _enabled: true,       // 总开关
     _lastVoices: null,    // 缓存的语音列表
@@ -129,11 +138,13 @@
     /** 新 segment 开始：下一个动作提示 */
     nextAction(action, remaining) {
       const zh = ACTION_ZH[action] || action;
+      const hint = ACTION_HINT[action];
+      const tail = hint ? '，' + hint : '';
       if (remaining != null && remaining < 5) {
         // 高优先级：打断遗留播报，保证这句唯一且准时
-        this.speak(`${zh}，最后${remaining}秒`, { rate: 1.0, priority: 'high' });
+        this.speak(`${zh}${tail}，最后${remaining}秒`, { rate: 1.0, priority: 'high' });
       } else {
-        this.speak(`好，下一段：${zh}`, { rate: 1.0 });
+        this.speak(`好，下一段：${zh}${tail}`, { rate: 1.0 });
       }
     },
 

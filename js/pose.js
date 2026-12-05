@@ -343,23 +343,26 @@
       // 4. 跳跃 / 跑 / 走
       if (want(ACTION.JUMP) && jumpActive) return ACTION.JUMP;
 
-      // 🔧 走/跑判定（两轮真机采集标定，8 段全部正确）
-      // 主判据 = 抬腿幅度 avgLiftNorm（阈值 0.15；实测 walk ≤0.102 / run ≥0.208）
-      // 辅助     = 步频 flipHz（阈值 2.05；实测 walk ≤1.91 / run ≥2.22，帧率量化使其只能辅助）
+      // 🔧 走/跑判定（真机 14 段采集标定，全部正确）
+      // 主判据 = 步频 flipHz（阈值 2.05；实测 walk ≤1.91 / run ≥2.22，两轮一致）
+      // 辅助     = 抬腿幅度 avgLiftNorm（阈值 0.28；实测 walk ≤0.172 / run ≥0.208）
+      //   幅度阈值不能低：玩家按「原地走」提示做时抬腿可到 0.17（中等高度），
+      //   若用 0.15 会把 walk 误判成 run 而屏蔽掉 walk 命中（真机实测 8 动作验证中 walk 0 命中）。
+      //   幅度只作「高抬腿=跑」的兜底，不作为走/跑的互斥分界。
       if (want(ACTION.RUN) || want(ACTION.WALK)) {
         const G = this._gaitFeatures(torsoH);
         this._lastGait = G;
         // 需要 ≥1.5s 步态数据、≥12 帧样本才敢判别，避免起步窗口填充期误判
         if (G.spanS >= 1.5 && G.frames >= 12) {
-          const stepping = G.lastFlipAgeMs < 1600 && G.avgLiftNorm > 0.04;  // 确实在踏步
-          const high = G.avgLiftNorm >= 0.15;                                // 抬腿高 → 跑
-          const mid = G.avgLiftNorm >= 0.12;                                 // 抬腿中等
-          const fast = G.flipHz >= 2.05;                                     // 节奏快 → 跑
-          // 跑：抬腿明显高；或抬腿中等但节奏很快（低抬腿快踏）
-          if (want(ACTION.RUN) && stepping && (high || (fast && mid))) return ACTION.RUN;
-          // 走：抬腿不高且确有规律交替。fast 不作为排除条件 —— 玩家走得偏快时
-          //   仍应判走，否则 walk 段（关卡 1~5 关大量出现）会频繁丢分。
-          if (want(ACTION.WALK) && stepping && !high && G.flipHz >= 0.35) return ACTION.WALK;
+          const stepping = G.lastFlipAgeMs < 1600 && G.avgLiftNorm > 0.025;  // 确实在踏步
+          const fast = G.flipHz >= 2.05;                                      // 节奏快 → 跑
+          const high = G.avgLiftNorm >= 0.28;                                 // 抬腿很高 → 跑
+          // 跑：节奏快，或抬腿很高
+          if (want(ACTION.RUN) && stepping && (fast || high)) return ACTION.RUN;
+          // 走：只要在踏步且没有高抬腿。刻意不被 fast 挡住 ——
+          //   玩家走得偏快时仍应判走，否则关卡 1~5 关的大量 walk 段会频繁丢分；
+          //   而「跑」的抬腿幅度（≥0.28）足以把真正的跑排除在 walk 之外。
+          if (want(ACTION.WALK) && stepping && !high) return ACTION.WALK;
         }
       }
 
