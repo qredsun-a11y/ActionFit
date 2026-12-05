@@ -8,6 +8,9 @@
 # 本地服务日志（长驻进程的输出重定向目标）
 .tmp/*.log
 
+# capture-landmarks 的图片副本（素材不入库，只有 landmark fixture 入库）
+.tmp/capture-src/
+
 # QA 脚本产生的运行结果（结果本身不入库，结论写进文档）
 tools/qa/*.json
 

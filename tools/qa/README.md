@@ -10,11 +10,15 @@
 node tools/qa/test-gait-detect.cjs     # 走/跑判定 → 期望 失败 0 / 32
 node tools/qa/test-jump-detect.cjs     # jump 判定 → 期望 失败 0 / 10
 
-# 2) headless 浏览器回归（需本地 Chrome 已开 --remote-debugging-port）
+# 2) 离线重放（无需浏览器、无需真人，用入库的真实骨架 fixture）
+node tools/qa/replay-detector.cjs --expect=none   # 静止不误触发 → 期望 SUMMARY pass=12 fail=0
+
+# 3) headless 浏览器回归（脚本会自启 Chrome，无需手动准备）
 node tools/qa/verify-actions-refactor.cjs   # 动作单一数据源 → 期望 SUMMARY pass=12 fail=0
 node tools/qa/verify-hit-criterion.cjs      # 命中口径对比 → 期望 SUMMARY pass=8 fail=0
+node tools/qa/verify-pose-link.cjs          # 推理链路自检（假摄像头）→ 期望 SUMMARY pass=11 fail=0
 
-# 3) 真机验证（需手机 + adb）
+# 4) 真机验证（需手机 + adb，仅在确有必要时占用真人）
 node tools/qa/reload-phone.cjs                    # 重载真机页面（清缓存）
 node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验证
 ```
@@ -45,11 +49,74 @@ node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验�
 此时走/跑/跳的**腿部特征全部失真** —— 抬腿幅度、左右交替步频、髋部极值都测不准，
 跑出来的结论没有意义。宁可让测试明确失败，也不产出误导性数据。
 
-### headless（步骤 2）
+### headless（步骤 3）
 
-本地 Chrome 需以 `--remote-debugging-port=9222` 启动。
-**注意本机 IPv4 bind 会被系统拒绝**（`bind() returned an error: 0x271D`），
-脚本默认连 `http://[::1]:9222`，用环境变量 `CDP_BASE` 可覆盖。
+**脚本可自举，不需要手动开 Chrome。**
+`verify-pose-link.cjs` / `capture-landmarks.cjs` 会：
+
+1. 检查 `http://127.0.0.1:8765/index.html` 是否可达，不可达则用 `python -m http.server` 自启；
+2. 检查 CDP 端口，不可达则用 `--headless=new` 拉起一个临时 Chrome
+   （带 `--use-fake-device-for-media-stream` 假摄像头、`--use-angle=swiftshader` 软件渲染）；
+3. 跑完自动清理临时进程。
+
+**手动开 Chrome 时**（要复用到别的脚本）：
+
+```bash
+"/c/Program Files/Google/Chrome/Application/chrome.exe" \
+  --headless=new --remote-debugging-port=9222 --remote-allow-origins=* \
+  --user-data-dir="$TMP/chrome-cdp" --no-first-run --no-default-browser-check \
+  --enable-unsafe-swiftshader --use-angle=swiftshader \
+  --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+  --ignore-certificate-errors
+```
+
+连接地址：脚本默认连 `http://[::1]:9222`，用 `CDP_BASE` 覆盖。
+> 2026-12-05 实测：headless 模式下 `http://127.0.0.1:9222` **也能连通**，
+> 两个地址都可作为 CDP_BASE（老笔记里的「IPv4 bind 被拒」在 headless 下不复现）。
+
+> ⚠️ **长驻 Chrome 不要接管道**（`| head`）：BrokenPipe 会让进程自杀，
+> 表现为「日志停在第 5 条请求后退出」，且退出码被误读成 127。
+> 输出重定向到文件即可（`> .tmp/chrome.log 2>&1`）。
+
+## 无人化验证体系（不要频繁占用真人）
+
+真机一次要占用真人几分钟，而判定逻辑改动往往只值一次回归。按「代价从低到高」分四层：
+
+| 层 | 手段 | 需要真人？ | 能覆盖什么 | 不能覆盖什么 |
+|---|---|---|---|---|
+| L1 | `test-gait-detect` / `test-jump-detect` 单元测试 | 否 | 判定逻辑本身的数学正确性 | 真实骨架分布 |
+| L2 | `replay-detector.cjs` 离线重放 | 否 | **真实 MediaPipe 骨架**喂进判定器的行为（静止不误触发、基线校准） | 动态动作（走/跑/跳） |
+| L3 | `verify-pose-link.cjs` headless 假摄像头 | 否 | 推理链路是否活着（onResults/send 是否增长）、wasm 能否初始化 | 画面内容 |
+| L4 | `verify-all-actions-v5.cjs` 真机 | **是** | 八动作端到端、真实取景 | — |
+
+**判据：能不动真人就不动真人。**
+L2/L3 覆盖不了的（动态动作的真实手感、真实取景），才排 L4。
+
+### L2 fixture 是怎么来的
+
+```
+真人照片 ──capture-landmarks.cjs──→ landmarks fixture（入库，~3KB）
+                                        │
+                                        └──replay-detector.cjs──→ 判定轨迹（纯 Node）
+```
+
+- `capture-landmarks.cjs` 用 MediaPipe **IMAGE 模式**从静态图抽 33 个关键点，
+  按运行时的镜像规则（`x → 1-x`）落盘，并打印与真机同口径的**取景体检**
+  （踝 y ≤ 0.98、躯干高 0.10~0.45、关键点可见度 ≥ 0.25）。
+- **图片不入库**，只有 landmark fixture 入库（`tools/qa/fixtures/*.json`）。
+- 现存 fixture：`stand-a` / `stand-flip`（镜像）/ `stand-far`（缩小 0.62，模拟站远）/
+  `stand-shift`（平移，模拟站偏）—— 覆盖静止场景的取景鲁棒性。
+
+```bash
+# 采集新 fixture（素材路径任意，注意 .tmp/capture-src/ 已 gitignore）
+node tools/qa/capture-landmarks.cjs <图片路径> stand-x [--flip] [--scale=0.62] [--shift=0.10,0.05]
+
+# 离线重放（纯 Node，毫秒级，不需要浏览器也不需要真人）
+node tools/qa/replay-detector.cjs --expect=none
+```
+
+> fixture 是**静态**的，只能覆盖「静止不误触发」。
+> 要覆盖动态动作，需要采集一段多帧 landmark 序列（fixture 的 `frames` 字段已预留）。
 
 ## 脚本清单
 
@@ -57,8 +124,11 @@ node tools/qa/verify-all-actions-v5.cjs [秒数]    # 八动作真机全面验�
 |---|---|---|---|
 | `test-gait-detect.cjs` | 单元 | 走/跑判定：真机实测标定值、距离/帧率/噪声鲁棒性、交叉误判、静止 | 失败 0 / 32 |
 | `test-jump-detect.cjs` | 单元 | jump 判定：13~25fps × 0.6~1.1s 周期、幅度边界、不跳反例 | 失败 0 / 10 |
+| `replay-detector.cjs` | 离线 | 真实骨架 fixture 重放判定（纯 Node，零浏览器零真人） | pass=12 fail=0（4 份站立 fixture） |
+| `capture-landmarks.cjs` | 采集 | 图片 → MediaPipe IMAGE 模式 → landmark fixture（含取景体检） | 33 landmarks + 取景 PASS |
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
 | `verify-hit-criterion.cjs` | headless | 命中口径对比：得分变化 vs onAction（吃宝石是否被误报） | pass=8 fail=0 |
+| `verify-pose-link.cjs` | headless | 推理链路自检（假摄像头）：pose.start / 有帧 / onResults 增长 / 无异常 | pass=11 fail=0 |
 | `verify-all-actions-v5.cjs` | 真机 | 八动作全面验证：语音播报 + `onAction` 口径 + 全身入镜硬校验 + 链路活性检查 | pass=8 total=8 |
 | `reload-phone.cjs` | 真机 | 重载真机页面（**含 `Network.clearBrowserCache`**） | CHECK 打印已加载特性 |
 
