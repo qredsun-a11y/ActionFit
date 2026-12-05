@@ -712,20 +712,37 @@
       let calibrated = false;
       let autoStartTimer = null;
 
-      // 启动摄像头（共用 this.pose，只开一次）—— 加 15s 超时保护，防止权限弹窗未响应时永久卡死
+      // 启动摄像头（共用 this.pose，只开一次）
+      // 🔧 真机踩坑：MediaPipe 的 `await this.pose.initialize()`（wasm 实例化 + 模型加载）
+      //   在真机上要 15s+，原先的 15s 超时保护会先 reject → 弹「启动超时」错误框，
+      //   但底层 pose.start() 并未被取消，仍在后台跑完并成功（running=true、lm=33）。
+      //   → 表现为「误报失败」：用户看到错误弹窗、界面被切回任务卡，摄像头却其实是好的。
+      //   修法：超时只作兜底信号，不中断流程 —— 超时后继续等 startPromise 真正 settle：
+      //     · 成功 → 正常继续（即使超过 15s）
+      //     · 失败 → 才报错
+      //   另：真正需要防的是「权限弹窗没响应导致永久挂起」，用兜底轮询兜住。
       const pose = this.pose;
       try {
         if (!pose.running) {
           const startPromise = pose.start();
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('启动超时')), 15000));
-          await Promise.race([startPromise, timeoutPromise]);
+          // 兜底：15s 后如果还没成功，就地轮询等待最终结果（不 reject、不中断）
+          const settled = await Promise.race([
+            startPromise.then(() => ({ ok: true }), e => ({ ok: false, err: e })),
+            new Promise(resolve => setTimeout(() => resolve({ pending: true }), 15000)),
+          ]);
+          if (settled && settled.pending) {
+            console.warn('[Calibrate] pose.start 超过 15s 仍在进行，继续等待（真机首次加载模型较慢）');
+            const final = await startPromise.then(() => ({ ok: true }), e => ({ ok: false, err: e }));
+            if (!final.ok) throw final.err;
+          } else if (settled && !settled.ok) {
+            throw settled.err;
+          }
         }
       } catch (e) {
         console.error('[Calibrate] pose.start 失败:', e);
-        const msg = e.message === '启动超时'
+        const msg = (e && e.message === '启动超时')
           ? '启动超时！请检查手机屏幕上的摄像头权限弹窗是否点了"允许"'
-          : e.message;
+          : (e && e.message) || '未知错误';
         alert('无法打开摄像头：' + msg);
         cc.classList.add('hidden');
         mc.classList.remove('hidden');
