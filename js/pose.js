@@ -462,6 +462,8 @@
       this.onPose = null;      // 回调 (mirroredLandmarks, timestamp)
       this.detector = new ActionDetector();
       this.running = false;
+      this._loopAlive = false;   // 检测循环是否存活（与 running 分离，见 _detectionLoop 注释）
+      this._readyToSend = true; // 是否允许投喂下一帧（由 onResults 回调放开，见 _detectionLoop 注释）
       this.lastLandmarks = null; // 镜像后的 landmarks，供外部 drawSkeleton
     }
 
@@ -498,9 +500,37 @@
         // 避免 rAF 循环里 send() 并发触发 initialize 导致模块二次进入 abort
         await this.pose.initialize();
 
+        // 🔧 initialize 期间可能已被 stop()（this.pose 被置 null、video 被释放）——
+        //   此时不该再把 running 置 true，否则会出现「running=true 但检测循环已死」的假活状态。
+        if (!this.pose) {
+          throw new Error('pose 在初始化期间被关闭');
+        }
+
         // 开跑
         this.running = true;
-        this._detectionLoop();
+        // 🔧 重置派发闸门：上一轮若在等 onResults 回调，_readyToSend 可能是 false，
+        //   重启后若不重置会一直不派发。
+        this._readyToSend = true;
+        // 🔧 确保检测循环存活。
+        //   _loopStarted 只表示"曾经起过链"，不代表链现在还活着 —— rAF 链是"一次性"的，
+        //   任何一帧 return 掉就再也没人会调下一帧。
+        //   用 _loopTick（每帧自增）做**活性探测**：起链后等一小段时间看 tick 是否在涨；
+        //   没涨说明链已停摆，重新起一条（旧链已死，不会产生并行双链）。
+        this._loopAlive = true;
+        if (!this._loopStarted) {
+          this._loopStarted = true;
+          this._loopTick = 0;
+          this._detectionLoop();
+        } else {
+          // 已有链：探测它是否还活着（等 ~3 帧看 tick 是否增长）
+          const before = this._loopTick || 0;
+          await new Promise(r => setTimeout(r, 120));
+          if ((this._loopTick || 0) === before) {
+            console.warn('[MediaPipePoseAdapter] 检测链已停摆，重新启动');
+            this._loopTick = 0;
+            this._detectionLoop();
+          }
+        }
       } catch (e) {
         console.error('[MediaPipePoseAdapter] start 失败:', e);
         throw e;
@@ -509,6 +539,11 @@
 
     stop() {
       this.running = false;
+      // ⚠️ **不杀检测链**（_loopAlive 保持 true），只停派发。
+      //   原因：rAF 链一旦在某帧 return 掉，就再也没人会调用下一帧 —— 链是"一次性"的，
+      //   掐断后无法复活。空转代价只是一次极轻的 rAF 回调（不发推理、不占 GPU），
+      //   远小于"链死掉后检测彻底失灵"的风险。
+      //   start() 时 _loopStarted 仍为 true，不会起第二条链（避免并行双推理流）。
       if (this.pose) {
         try { this.pose.close(); } catch (e) {}
         this.pose = null;
@@ -519,23 +554,52 @@
     }
 
     _detectionLoop() {
-      if (!this.running) return;
-      // 上一帧推理未完成时不再派发（慢设备上推理可能超过帧间隔，堆积会拖垮页面）
-      if (!this._sending && this.video && this.video.readyState >= 2) {
-        this._sending = true;
+      // 🔧 真机踩坑：原来这里 `if (!this.running) return;` 会**永久掐断递归链** ——
+      //   链一断，后续即使 running 被重新置回 true，也没有任何东西会再调用
+      //   _detectionLoop()，检测彻底死掉（症状：摄像头在跑、video.readyState=4、
+      //   但 lastLandmarks 永远是 null，基线永远校准不出来）。
+      //   修法：**链只由 _loopAlive 控制**，running 只决定"这一帧要不要派发推理"。
+      //   stop() 不掐链（链空转），start() 保证链存在（_loopStarted 防双链）。
+      if (!this._loopAlive) return;   // 真正关停（仅构造后未启动过等极端情况）
+      this._loopTick = (this._loopTick || 0) + 1;   // 活性探测用（start() 据此判断链是否停摆）
+      // 🔧 另一个真机坑：**派发节奏必须由 onResults 回调驱动**，不能用 send() 的 promise。
+      //   旧版 MediaPipe Solutions API 的 send() promise 在「帧已投喂给 graph」时就 resolve，
+      //   而真正的推理结果是通过 a.I 串行链异步回调 onResults 派发的。
+      //   用 promise 复位闸门 → 下一帧立刻投喂 → 并发压 graph →
+      //   实测 261 次回调里 143 次的结果里**连 poseLandmarks 字段都没有**（不是 null，是缺失）
+      //   → lastLandmarks 被置 null → 骨架时有时无 → 基线永远校准不出来。
+      //   改成：只有收到 onResults 才允许发下一帧（_readyToSend），天然与 graph 速率对齐。
+      if (this.running && this._readyToSend && this.video && this.video.readyState >= 2) {
+        this._readyToSend = false;
+        // 🔧 兜底：若 graph 卡死不回调，闸门会永久关闭 → 检测彻底停摆。
+        //   超时后强制放开（宁可多投一帧，也好过彻底失灵）。
+        clearTimeout(this._sendGuard);
+        this._sendGuard = setTimeout(() => { this._readyToSend = true; }, 2000);
         this.pose.send({ image: this.video })
           .catch(err => {
             console.warn('[MediaPipePoseAdapter] pose.send 错误:', err);
-          })
-          .finally(() => { this._sending = false; });
+            // send 失败时也要放开闸门，否则会永久卡住不再派发
+            this._readyToSend = true;
+          });
       }
       requestAnimationFrame(() => this._detectionLoop());
     }
 
     _onResults(results) {
+      // 收到结果 → 允许投喂下一帧（与 graph 速率对齐，见 _detectionLoop 注释）
+      this._readyToSend = true;
       const ts = performance.now();
       if (!results.poseLandmarks) {
-        this.lastLandmarks = null;
+        // ⚠️ 注意：这里**不能**把 lastLandmarks 置 null。
+        //   MediaPipe 偶尔会产出「无 poseLandmarks 字段」的结果（帧被 graph 跳过），
+        //   这不代表画面里没人。若置 null，会把上一帧的有效骨架抹掉 → 骨架时有时无。
+        //   保留上一帧结果，等下一帧有效结果覆盖它。
+        //
+        // 🔍 真机定位提示（2026-12-05）：「骨架恒 0」有两种完全不同的成因，排查顺序是
+        //   ① 先看 onResults 有没有在触发（探针：onResults 次数 vs send 次数）
+        //      —— 若两者相等且都稳定增长，说明 graph 正常，问题在**画面里没人**；
+        //   ② 只有 onResults 次数远少于 send 次数，才是 graph 积压/卡死。
+        //   曾经把「画面里没人」误判成「onResults 不触发」，绕了很大一圈。
         return;
       }
       // 镜像 x 坐标，让用户左右直觉一致

@@ -64,9 +64,26 @@
           throw new Error('当前浏览器不支持摄像头 API（navigator.mediaDevices 与 navigator.getUserMedia 均不可用）');
         }
 
-        const video = document.createElement('video');
-        video.playsInline = true;
-        video.muted = true;
+        // 🔧 真机踩坑：**同一个 MediaStream 最好只由一个 video 消费**。
+        //   原实现这里 createElement('video') 造了个"孤儿" video（不入 DOM），
+        //   随后 main.js 又把同一个 srcObject 赋给 DOM 里的 #cal-video / #video
+        //   → 两个 video 同时消费一个流 → Android Chrome 上解码/纹理资源竞争，
+        //     MediaPipe 的 wasm 推理图可能拿到失效帧源。
+        //   修法：**全局只保留一个 video 消费者**。
+        //   这里新建的 video 会入 DOM（脱离文档会导致部分浏览器暂停解码），
+        //   随后 main.js 校准页会把它 move 到 #cal-video 的位置（replaceChild），
+        //   进关卡时再 move 到 #video 的位置 —— 始终是同一个元素，不产生第二个消费者。
+        let video = this._video;
+        if (!video) {
+          video = document.createElement('video');
+          video.id = 'camera-video';
+          video.playsInline = true;
+          video.muted = true;
+          video.setAttribute('playsinline', '');
+          video.setAttribute('muted', '');
+          video.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;';
+          document.body.appendChild(video);
+        }
         video.srcObject = this._stream;
         await video.play().catch(() => {});  // 某些 iOS 首次需要用户交互
         this._video = video;

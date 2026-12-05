@@ -750,23 +750,31 @@
       }
 
       // 把摄像头画面显示到 cal-video（镜像）
+      // 🔧 真机踩坑：**不能把 pose.video.srcObject 再赋给 cal-video** ——
+      //   同一 MediaStream 被两个 video 元素消费时，Android Chrome 上会有解码/纹理资源竞争。
+      //   修法：**把 pose.video 本体搬进 cal-video 的位置**（DOM 节点移动），
+      //   全局始终只有一个 video 消费该流。移动后需强制 play（iOS 必需）。
       const calVideo = document.getElementById('cal-video');
       if (pose.video) {
-        if (pose.video.srcObject) {
-          calVideo.srcObject = pose.video.srcObject;
-        } else {
-          calVideo.srcObject = pose.video;
+        if (pose.video !== calVideo) {
+          // 用 pose.video 替换 cal-video 占位（保持同一元素，不新建消费者）
+          calVideo.parentNode.replaceChild(pose.video, calVideo);
+          pose.video.id = 'cal-video';
+          pose.video.style.cssText = '';   // 清掉 platform 里用于"隐身"的样式
         }
-        calVideo.muted = true; calVideo.playsInline = true;
+        pose.video.muted = true; pose.video.playsInline = true;
         // 🔧 强制 play（iOS 上 video 进 DOM 后必须重 play）
-        const playPromise = calVideo.play();
+        const playPromise = pose.video.play();
         if (playPromise && playPromise.catch) playPromise.catch(() => {});
       }
 
       // 骨架 canvas
+      // ⚠️ calVideo 变量此时可能已被上面的 replaceChild 换掉（指向脱离 DOM 的旧节点），
+      //    取尺寸必须用当前 DOM 里真正的 cal-video。
+      const liveCalVideo = document.getElementById('cal-video') || calVideo;
       const skCanvas = document.getElementById('cal-skeleton-canvas');
-      skCanvas.width = calVideo.clientWidth || 300;
-      skCanvas.height = calVideo.clientHeight || 400;
+      skCanvas.width = liveCalVideo.clientWidth || 300;
+      skCanvas.height = liveCalVideo.clientHeight || 400;
       pose.setSkeletonCanvas(skCanvas);
 
       // 骨架绘制循环
@@ -885,6 +893,9 @@
           await pose.start();
         }
         // 把 pose.video 显示到页面上的 #video 位置
+        // 🔧 注意：这里是 **DOM 节点移动**（同一个 video 元素换位置），不是新建消费者 ——
+        //   与校准页的 srcObject 复制不同，不会引发「同一 MediaStream 被两个 video 消费」
+        //   的解码竞争。移动后需强制 play（iOS 必须）。
         const poseVideo = pose.video;
         if (poseVideo) {
           const host = document.getElementById('video');
