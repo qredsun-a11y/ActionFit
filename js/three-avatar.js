@@ -167,6 +167,17 @@
         return m;
       });
 
+      // 🔧 袖肩球（2 个）：盖住「手臂根部 ↔ 制服上沿」的缝隙。
+      //   极端肩宽时肩点 X/Y 都超出制服椭球，手臂圆柱顶端悬空成"木棍"。
+      //   挂 root（与手臂同一坐标系），每帧定位到肩点、按 grow 缩放。
+      //   正常肩宽时球完全藏在制服椭球内，外观零影响。
+      this._sleeves = [-1, 1].map(() => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), uniform);
+        m.visible = false;
+        root.add(m);
+        return m;
+      });
+
       // ===== 头部 Group：兔子头 + 长耳 + 五官 + 稻草帽 =====
       // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
       const head = new THREE.Group();
@@ -512,8 +523,26 @@
         );
       });
 
-      // 头 / 躯干
+      // 🔧 袖肩球：盖住手臂根部 ↔ 制服上沿的缝隙（极端肩宽时手臂根悬空）。
+      //   球心放在肩点稍靠躯干中心、略低处（埋进制服），半径 ≈ 手臂圆柱 ×1.6。
+      //   正常肩宽时肩点本就在制服内，球被制服遮住 → 外观零影响。
       const sl = p.LEFT_SHOULDER, sr = p.RIGHT_SHOULDER;
+      if (this._sleeves) {
+        [sl, sr].forEach((sh, i) => {
+          const ball = this._sleeves[i];
+          if (!sh || !hlq || !hrq) { ball.visible = false; return; }
+          const hipMidX = (hlq[0] + hrq[0]) / 2;
+          // 球心几乎落在肩点（仅内收 5%），往下压 0.18×grow 埋进制服上沿，
+          // 让球填满「手臂根 ↔ 躯干上沿」的三角空隙。
+          const bx = sh[0] + (hipMidX - sh[0]) * 0.05;
+          const by = sh[1] - 0.22 * grow;
+          ball.visible = true;
+          ball.position.set(bx, by, sh[2] || 0);
+          ball.scale.setScalar(grow * 1.7);
+        });
+      }
+
+      // 头 / 躯干
       // 🔧 头放在「颈点」（两肩中点上方）而非鼻尖：鼻尖在 anchors 换算后位置偏高，
       // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
       if (sl && sr) {
@@ -551,8 +580,16 @@
         // 远距离 s<1 时走下限 0.6，不受影响 → 定档外观零回归。
         const torsoH = Math.abs(shoulderMidY - hipMidY);
         const s = Math.max(0.6, Math.min(1.5, torsoH / 0.98));
+        // 🔧 极端肩宽兜底：肩点 X 由 (q.x-0.5)×3.4 决定，与 torsoH 无关。
+        //   极近距真人肩宽可到 0.46 归一化 → 肩点半宽 0.782，而均匀缩放 s≈1.39
+        //   时躯干半宽仅 0.36×1.5×1.39≈0.75 → 手臂根部裸露 3cm（悬空木棍）。
+        //   只在肩点超出躯干时单独撑宽 X（Y/Z 保持 s），正常肩宽零影响。
+        //   0.54 = 制服上衣基准半宽 0.36×1.5；1.06 留一点包裹余量。
+        const shoulderHalfX = Math.max(Math.abs(sl[0] - cx), Math.abs(sr[0] - cx));
+        const needX = shoulderHalfX * 1.06 / 0.54;
+        const sx = Math.max(s, Math.min(1.7, needX));
         this._body.position.set(cx, cy, cz);
-        this._body.scale.set(s, s, s);
+        this._body.scale.set(sx, s, s);
       }
     },
 

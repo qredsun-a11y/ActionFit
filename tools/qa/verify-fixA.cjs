@@ -79,10 +79,14 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
       var a=MF.Avatar3D;a.updateFromPose(lm);a.render(0.016);
       var bodyW=2*0.36*1.5*a._body.scale.x;
       var headW=2*0.27*a._head.scale.x;
+      var shoulderHalfX=(${c.sw}/2)*a._MAP.SCALE;
+      var bodyHalf=0.36*1.5*a._body.scale.x;
       return JSON.stringify({name:'${c.name}',sw:${c.sw},
         bodyScale:+a._body.scale.x.toFixed(3),headScale:+a._head.scale.x.toFixed(3),
         limbX:+a._boneMeshes[0].scale.x.toFixed(3),jointScale:+a._joints.LEFT_SHOULDER.scale.x.toFixed(3),
         bones:a._boneMeshes.length,
+        sleeves:(a._sleeves||[]).filter(function(s){return s.visible;}).length,
+        gap:+(shoulderHalfX-bodyHalf).toFixed(3),
         bodyW:+bodyW.toFixed(2),headW:+headW.toFixed(2),ratio:+(bodyW/headW).toFixed(2)});
     })()`));
     results.push(info);
@@ -95,9 +99,15 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
       check('远距 body/head 比≈1.54（定档基准）', Math.abs(info.ratio - 1.54) < 0.15, 'ratio=' + info.ratio);
     } else {
       check(c.name + ' 头随 grow 放大（>0.9）', info.headScale > 0.9, 'head=' + info.headScale);
-      check(c.name + ' body/head 比降到 ~2.2（原 3.1）', info.ratio <= 2.45, 'ratio=' + info.ratio);
-      check(c.name + ' 四肢与 bodyScale 同步', Math.abs(info.limbX - info.bodyScale) < 0.08,
-        `limb=${info.limbX} vs body=${info.bodyScale}`);
+      // near 档极端肩宽会单独撑宽 body.scale.x（兜底盖住肩点），比值略高于 2.2 属预期
+      check(c.name + ' body/head 比受控（≤2.5，原 3.1）', info.ratio <= 2.5, 'ratio=' + info.ratio);
+      // 四肢按 grow 等比放大（grow = headScale/0.9）；body.X 可独立撑宽，不再要求同步
+      const grow = info.headScale / 0.9;
+      check(c.name + ' 四肢与 grow 同步', Math.abs(info.limbX - grow) < 0.08,
+        `limb=${info.limbX} vs grow=${grow.toFixed(3)}`);
+      check(c.name + ' 躯干盖住肩点（gap≤0）', info.gap <= 0,
+        `gap=${info.gap}（肩点半宽-躯干半宽）`);
+      check(c.name + ' 袖肩球已启用（2 个）', info.sleeves === 2, 'sleeves=' + info.sleeves);
     }
     await shot(`fixA-${c.name}.png`);
   }
