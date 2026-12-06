@@ -36,7 +36,7 @@ const A = MF.Actions.ACTION;
 /**
  * 重放一段 fixture，返回判定结果
  * @param {object} data fixture 内容
- * @param {object} opt  {fps, frames}
+ * @param {object} opt  {fps, frames, baseline}
  */
 function replay(data, opt = {}) {
   const FPS = opt.fps || 30;
@@ -73,8 +73,23 @@ function replay(data, opt = {}) {
 
   const det = new ActionDetector();
   const events = [];
+  const gaitSeries = [];          // 逐帧步态快照（用于稳定段中位数对比）
   let calibAt = null;
   let frameIdx = 0;
+
+  // ⚠️ 基线注入：真机采集时基线是**站立不动**时校准的；
+  //   若离线重放从序列第一帧重新校准，而第一帧人已在动作中，
+  //   基线会锚在「脚踝已抬起」的位置 → 抬升量基准错、avgLiftNorm 差好几倍。
+  //   → 有真机基线就注入，保证两边基准一致。
+  const injected = opt.baseline || (data.gold && data.gold.baseline) || null;
+  if (injected) {
+    det.baseline = {
+      shoulderY: injected.shoulderY, hipY: injected.hipY, ankleY: injected.ankleY,
+      torsoHeight: injected.torsoHeight, bodyHeight: injected.bodyHeight,
+    };
+    calibAt = 0;
+  }
+
   det.onBaselineReady = () => { if (calibAt === null) calibAt = frameIdx; };
   det.onAction = (action, conf, dur) => { events.push({ action, conf, dur, t: frameIdx }); };
 
@@ -83,6 +98,15 @@ function replay(data, opt = {}) {
     const lm = seq[i];
     if (!lm || !lm.length) continue;
     det.feed(lm.map(p => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility })), times[i]);
+    const g = det._lastGait || {};
+    gaitSeries.push({
+      t: times[i],
+      flipHz: +(g.flipHz || 0).toFixed(4),
+      avgLiftNorm: +(g.avgLiftNorm || 0).toFixed(4),
+      avgLift: +(g.avgLift || 0).toFixed(4),
+      frames: g.frames || 0,
+      spanS: +(g.spanS || 0).toFixed(3),
+    });
   }
 
   // 动作序列（合并连续同类）
@@ -98,11 +122,34 @@ function replay(data, opt = {}) {
   const spanS = (times[times.length - 1] - times[0]) / 1000;
   const frameHz = spanS > 0 ? seq.length / spanS : 0;
 
+  // 稳定段筛选：与判定条件同口径（样本数 ≥12 且窗口跨度 ≥1.5s）
+  //   ⚠️ 两端口径必须**完全一致**，否则会得出假 FAIL：
+  //   真机侧用「动作段时间范围 + flipHz>0」，重放侧必须用同一套条件。
+  //   （踩过的坑：重放侧少了 flipHz>0 → 把静止段的 ≈0 值算进中位数，
+  //     avgLiftNorm 差 0.119、flipHz 差 0.671 —— 是判据不对称，不是产品缺陷。）
+  const range = opt.range || (data.gold && data.gold.actionFromMs != null
+    ? [data.gold.actionFromMs, data.gold.actionToMs] : null);
+  const inRange = (t) => {
+    if (!range) return true;
+    const rel = t - times[0];
+    return rel >= range[0] - 1 && rel <= range[1] + 1;
+  };
+  const stable = gaitSeries.filter(g => g.frames >= 12 && g.spanS >= 1.5 && g.flipHz > 0 && inRange(g.t));
+  const med = (arr, key) => {
+    if (!arr.length) return null;
+    const s = arr.map(x => x[key]).slice().sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  };
+
   return {
     counts, chain, calibAt, events,
     gait: det._lastGait || {},
+    gaitSeries, stable,
+    medFlipHz: med(stable, 'flipHz'),
+    medAvgLiftNorm: med(stable, 'avgLiftNorm'),
     spanS, frameHz, seqLen: seq.length, timeMode, times,
     detector: det,
+    baselineInjected: !!injected,
   };
 }
 
@@ -120,23 +167,29 @@ function report(fx, res, chk, opt = {}) {
   console.log(`  判定链 ${res.chain.length ? res.chain.map(c => `${c.action}×${c.n}`).join(' → ') : '(无动作回调)'}`);
   console.log(`  计数 ${JSON.stringify(res.counts)}`);
   if (res.gait.flipHz !== undefined) {
-    console.log(`  重放步态特征 flipHz=${res.gait.flipHz.toFixed(3)}  avgLiftNorm=${(res.gait.avgLiftNorm || 0).toFixed(4)}  frames=${res.gait.frames}`);
+    console.log(`  末帧步态 flipHz=${res.gait.flipHz.toFixed(3)}  avgLiftNorm=${(res.gait.avgLiftNorm || 0).toFixed(4)}  frames=${res.gait.frames}`);
   }
+  if (res.stable && res.stable.length) {
+    console.log(`  稳定段中位数 flipHz=${(res.medFlipHz || 0).toFixed(3)}  avgLiftNorm=${(res.medAvgLiftNorm || 0).toFixed(4)}  样本 ${res.stable.length}`);
+  }
+  if (res.baselineInjected) console.log('  基线：注入真机基线（与真机基准一致）');
 
   chk(`${d.name}: 基线成功校准`, res.calibAt !== null);
 
   // ---- 金标准比对（真机采集路线的核心验收）----
   //   fixture.gold = 真机采集当时测到的 flipHz / avgLiftNorm / 判成的动作。
   //   离线重放必须复现它 —— 否则说明重放链与真机不等价，结论不可信。
+  //   ⚠️ 两边都用**稳定段中位数**（与判定条件同口径：样本 ≥12 且跨度 ≥1.5s），
+  //      不能拿真机中位数去比重放的末帧瞬时值 —— 那是判据口径不对称，不是产品缺陷。
   const gold = d.gold;
   if (gold && typeof gold.flipHz === 'number') {
-    const dh = Math.abs((res.gait.flipHz || 0) - gold.flipHz);
+    const dh = Math.abs((res.medFlipHz || 0) - gold.flipHz);
     chk(`${d.name}: 重放 flipHz 与真机金标准一致(±${GOLD_TOL_HZ})`, dh <= GOLD_TOL_HZ,
-      `重放 ${(res.gait.flipHz || 0).toFixed(3)} vs 真机 ${gold.flipHz.toFixed(3)}（差 ${dh.toFixed(3)}）`);
+      `重放 ${(res.medFlipHz || 0).toFixed(3)} vs 真机 ${gold.flipHz.toFixed(3)}（差 ${dh.toFixed(3)}）`);
     if (typeof gold.avgLiftNorm === 'number') {
-      const dl = Math.abs((res.gait.avgLiftNorm || 0) - gold.avgLiftNorm);
+      const dl = Math.abs((res.medAvgLiftNorm || 0) - gold.avgLiftNorm);
       chk(`${d.name}: 重放 avgLiftNorm 与真机金标准一致(±${GOLD_TOL_LIFT})`, dl <= GOLD_TOL_LIFT,
-        `重放 ${(res.gait.avgLiftNorm || 0).toFixed(4)} vs 真机 ${gold.avgLiftNorm.toFixed(4)}（差 ${dl.toFixed(4)}）`);
+        `重放 ${(res.medAvgLiftNorm || 0).toFixed(4)} vs 真机 ${gold.avgLiftNorm.toFixed(4)}（差 ${dl.toFixed(4)}）`);
     }
     if (gold.action) {
       chk(`${d.name}: 重放判定与真机判定一致`, res.counts[gold.action] > 0,
@@ -145,10 +198,13 @@ function report(fx, res, chk, opt = {}) {
   }
 
   if (EXPECT) {
-    const hit = (res.counts[EXPECT] || 0) > 0;
-    const others = Object.keys(res.counts).filter(k => k !== EXPECT && k !== A.NONE && res.counts[k] > 0);
-    chk(`${d.name}: 判定为 ${EXPECT}`, hit, `实际 ${JSON.stringify(res.counts)}`);
-    chk(`${d.name}: 无 ${EXPECT} 以外的误触发`, others.length === 0, others.join(',') || 'none');
+    // 有金标准的 fixture 走「与真机对账」分支，--expect 不再叠加（否则 gait 序列会被误判为 FAIL）
+    if (!gold) {
+      const hit = (res.counts[EXPECT] || 0) > 0;
+      const others = Object.keys(res.counts).filter(k => k !== EXPECT && k !== A.NONE && res.counts[k] > 0);
+      chk(`${d.name}: 判定为 ${EXPECT}`, hit, `实际 ${JSON.stringify(res.counts)}`);
+      chk(`${d.name}: 无 ${EXPECT} 以外的误触发`, others.length === 0, others.join(',') || 'none');
+    }
   }
   console.log('');
 }

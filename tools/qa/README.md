@@ -11,7 +11,7 @@ node tools/qa/test-gait-detect.cjs     # 走/跑判定 → 期望 失败 0 / 32
 node tools/qa/test-jump-detect.cjs     # jump 判定 → 期望 失败 0 / 10
 
 # 2) 离线重放（无需浏览器、无需真人，用入库的真实骨架 fixture）
-node tools/qa/replay-detector.cjs --expect=none   # 静止不误触发 → 期望 SUMMARY pass=12 fail=0
+node tools/qa/replay-detector.cjs --expect=none   # 全量重放 → 期望 SUMMARY pass=24 fail=0
 node tools/qa/verify-gait-replay.cjs              # 多帧时间轴自洽 → 期望 SUMMARY pass=7 fail=0
 
 # 3) headless 浏览器回归（脚本会自启 Chrome，无需手动准备）
@@ -127,9 +127,22 @@ L2/L3 覆盖不了的（动态动作的真实手感、真实取景），才排 L
 **多帧序列 fixture**（`capture-gait-fixture.cjs`，真机）
 - 逐帧记录**镜像后**的 33 点 + **真机 `performance.now()` 真实时间戳**。
   时间戳是关键：真机帧率在 13~25fps 波动，按帧序号均匀分配时间会让步频算错。
-- 同时落盘 `gold` = 真机当时实测的 `flipHz`/`avgLiftNorm`/判定计数 ——
-  离线重放**必须复现 gold**，否则说明重放链与真机不等价，结论不可信。
+- 采集流程：重载页面 → 校准 → 全身入镜硬校验 → **静止段 3 秒**（语音「请站好不动」，
+  同时 `detector.reset()` 重校基线）→ **静止段守卫**（抬腿量≈0 且无误判，否则 exit 3）
+  → 语音「开始采集，<动作>」+ 倒数 3 秒 → 动作段 10 秒 → 语音「采集结束」。
+- 同时落盘 `gold` = 真机当时实测的 `flipHz`/`avgLiftNorm`/判定计数 + **真机基线** +
+  **动作段时间范围** —— 离线重放**必须复现 gold**，否则说明重放链与真机不等价。
 - 采完立即在同进程离线重放并打印对照表。
+
+**已采集（2026-12-06，真机 8443）**：
+
+| fixture | 真机 flipHz | 重放 flipHz | 差 | 真机 avgLiftNorm | 重放 | 差 |
+|---|---|---|---|---|---|---|
+| `gait-walk` | 1.4586 | 1.458 | 0.001 | 0.1158 | 0.1158 | 0.0000 |
+| `gait-run` | 3.0139 | 3.012 | 0.002 | 0.3952 | 0.3952 | 0.0000 |
+| `gait-jump` | 0.6717 | 0.672 | 0.000 | 0.1552 | 0.1552 | 0.0000 |
+
+→ **重放链与真机完全等价**，走/跑/跳的阈值回归从此零真人。
 
 ```bash
 # 采集静态 fixture（素材路径任意，注意 .tmp/capture-src/ 已 gitignore）
