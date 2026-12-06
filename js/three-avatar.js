@@ -64,6 +64,7 @@
     _h: 0,
     _visible: false,
     _pulse: 0,
+    _mergedOnce: false,
 
     /** 初始化：在 2D canvas 上层创建透明 WebGL 画布 */
     init(canvas) {
@@ -139,7 +140,7 @@
         const isCore = k === 'LEFT_HIP' || k === 'RIGHT_HIP' ||
                        k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER';
         const isFoot = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0;
-        const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 10, 8);
+        const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 8, 6);
         const mat = isFoot ? khaki : fur;
         const m = new THREE.Mesh(geo, mat);
         // 🔧 肩/髋 4 个「核心关节球」本就该藏在制服椭球内。近距离按 grow 放大后
@@ -157,7 +158,7 @@
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
         const color = isLeg ? 0x162b47 : isArm ? 0xd2a679 : 0x1e3a5f;
-        const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 8);
+        const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 6);
         geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
         const mat = new THREE.MeshLambertMaterial({ color });
         const m = new THREE.Mesh(geo, mat);
@@ -176,18 +177,18 @@
       head.scale.set(0.9, 0.9, 0.9);
 
       // 头颅（略宽，偏方下颌 → 男性化）
-      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 14), fur);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), fur);
       skull.scale.set(1.05, 0.95, 1.0);
       head.add(skull);
 
       // 口鼻（前突，浅毛）
-      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), furLight);
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), furLight);
       muzzle.position.set(0, -0.10, 0.22);
       muzzle.scale.set(1, 0.8, 0.9);
       head.add(muzzle);
 
       // 粉鼻
-      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), earIn);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), earIn);
       nose.position.set(0, -0.06, 0.35);
       head.add(nose);
 
@@ -201,7 +202,7 @@
 
       // 眼睛 + 粗眉（男性化）
       [-1, 1].forEach(s => {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), dark);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), dark);
         eye.position.set(0.11 * s, 0.03, 0.245);
         head.add(eye);
         const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 0.025), dark);
@@ -214,10 +215,10 @@
       this._ears = [];
       [-1, 1].forEach(s => {
         const ear = new THREE.Group();
-        const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), fur);
+        const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), fur);
         outer.scale.set(0.8, 4.2, 0.6);
         ear.add(outer);
-        const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), earIn);
+        const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), earIn);
         inner.scale.set(0.7, 3.8, 0.45);
         inner.position.set(0, 0.01, 0.045);
         ear.add(inner);
@@ -229,7 +230,7 @@
       });
 
       // ===== 原创警官大檐帽（藏青 + 金色帽墙边，非朱迪警帽）=====
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 18), straw);
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 14), straw);
       brim.position.y = 0.16;
       head.add(brim);
       // 帽檐金色包边（警帽标志，田园草帽没有）
@@ -237,19 +238,19 @@
       brimEdge.rotation.x = Math.PI / 2;
       brimEdge.position.y = 0.172;
       head.add(brimEdge);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.19, 14), straw);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.19, 12), straw);
       crown.position.y = 0.26;
       head.add(crown);
       // 金色帽墙带
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.035, 14), strawBd);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.035, 12), strawBd);
       band.position.y = 0.185;
       head.add(band);
       // 帽徽：原创六边形盾（非星形），正面朝前
-      const capBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 6), gold);
+      const capBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 5), gold);
       capBadge.rotation.x = Math.PI / 2;
       capBadge.position.set(0, 0.27, 0.205);
       head.add(capBadge);
-      const capBadgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 6), badgeBg);
+      const capBadgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 5), badgeBg);
       capBadgeCore.rotation.x = Math.PI / 2;
       capBadgeCore.position.set(0, 0.27, 0.213);
       head.add(capBadgeCore);
@@ -264,13 +265,13 @@
       // 🔧 横向放宽到 1.5：真人肩宽归一化约 0.30（headless 假骨架仅 0.12），
       // 映射后肩关节 x≈±0.66，原躯干宽 0.9 盖不住 → 肩关节/骨骼裸露成倒三角。
       // 1.5x 后躯干宽约 1.08，覆盖真人大肩宽，肩部落在制服内。
-      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), uniform);
+      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), uniform);
       shirt.scale.set(1.5, 0.85, 0.62);
       shirt.position.y = 0.14;
       body.add(shirt);
 
       // 制服裤子（更深藏青）
-      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 12), uniform2);
+      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), uniform2);
       pants.scale.set(1.5, 0.72, 0.62);
       pants.position.y = -0.2;
       body.add(pants);
@@ -295,13 +296,13 @@
 
       // 金色纽扣（中线竖直三颗）
       [0.26, 0.16, 0.06].forEach(y => {
-        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), gold);
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), gold);
         btn.position.set(0, y, 0.225);
         body.add(btn);
       });
 
       // 腰带（金色扣环 + 深色带）
-      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.075, 14), uniform2);
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.075, 12), uniform2);
       belt.scale.set(1, 1, 0.62);
       belt.position.y = -0.02;
       body.add(belt);
@@ -310,7 +311,7 @@
       body.add(beltBuckle);
 
       // 原创警徽：六边形盾牌 + 中心麦穗点（非朱迪星形徽章），左胸
-      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.015, 6), gold);
+      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.015, 5), gold);
       badge.rotation.x = Math.PI / 2;
       badge.position.set(-0.2, 0.19, 0.2);
       body.add(badge);
@@ -318,7 +319,7 @@
       badgeCore.rotation.x = Math.PI / 2;
       badgeCore.position.set(-0.2, 0.19, 0.21);
       body.add(badgeCore);
-      const wheat = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), gold);
+      const wheat = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 5), gold);
       wheat.position.set(-0.2, 0.19, 0.222);
       body.add(wheat);
 
@@ -332,7 +333,7 @@
       body.add(leafMesh);
 
       // 浅色肚皮（制服下摆露出的毛）
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), furLight);
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), furLight);
       belly.scale.set(0.9, 1.0, 0.4);
       belly.position.set(0, -0.06, 0.17);
       body.add(belly);
@@ -340,7 +341,7 @@
       root.add(body);
 
       // 绒球尾巴（固定在髋部后方）
-      this._tail = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), furLight);
+      this._tail = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), furLight);
       this._tail.position.set(0, 0.74, -0.3);
       root.add(this._tail);
 
@@ -398,6 +399,9 @@
       put(L.LEFT_KNEE, 0.46, 0.70);    put(L.RIGHT_KNEE, 0.54, 0.70);
       put(L.LEFT_ANKLE, 0.46, 0.86);   put(L.RIGHT_ANKLE, 0.54, 0.86);
       this._applyPoints(this._lmToPoints(stand));
+      // 静态合批只做一次：烘焙默认站姿下 head/body Group 的 matrixWorld 到顶点。
+      // 后续 reset() 重入时，子 mesh 已换成合并产物，不再触发。
+      if (!this._mergedOnce) { this._mergeStaticMeshes(); this._mergedOnce = true; }
     },
 
     /** 骨架关键点 → 3D 关节坐标
@@ -581,7 +585,7 @@
     resize(w, h) {
       if (!this._enabled || !w || !h) return;
       this._w = w; this._h = h;
-      this._renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      this._renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       this._renderer.setSize(w, h, false);
       this._camera.aspect = w / h;
       // 窄屏时拉远相机，保证角色完整入镜
@@ -595,6 +599,100 @@
       this._lastLandmarks = null;
       this._pulse = 0;
       if (this._joints) this._applyDefaultPose();
+    },
+
+    /** 静态件按材质合并，减少 draw call。
+     *  合并规则：保留动态 mesh（关节、骨骼、光环、耳朵 Group、尾巴），
+     *  对 head/body Group 内的静态子 mesh 按材质分组合并。
+     *  只处理 position + normal + index 三种属性，适用于本项目的 MeshLambertMaterial。
+     *  调用时机：_applyDefaultPose 内，_applyPoints 之后（matrixWorld 已就绪）。
+     */
+    _mergeStaticMeshes() {
+      this._mergeByMaterial(this._head, 'head');
+      this._mergeByMaterial(this._body, 'body');
+    },
+
+    /** 按材质分组合并 Group 内的静态 mesh
+     *  跳过：嵌套 Group（如耳朵 Group，其 rotation.z 由 _applyPoints 每帧修改）。
+     *  保留：单 mesh 材质组（单独存在的 mesh 不动，省一次克隆开销）。
+     */
+    _mergeByMaterial(parentGroup, name) {
+      if (!parentGroup) return;
+      parentGroup.updateMatrixWorld(true);
+
+      // 按材质分组（材质对象做 Map key — MeshLambertMaterial 实例唯一时天然有效）
+      const groups = new Map();
+      parentGroup.children.forEach(m => {
+        if (m.type === 'Group') return;      // 跳过嵌套 Group（耳朵）
+        if (!m.material) return;
+        const matKey = m.material;
+        if (!groups.has(matKey)) groups.set(matKey, []);
+        groups.get(matKey).push(m);
+      });
+
+      const newMeshes = [];
+      groups.forEach((meshes, mat) => {
+        if (meshes.length <= 1) return;      // 无需合并
+        const geos = meshes.map(m => {
+          const g = m.geometry.clone();
+          // 🔧 用相对父 Group 的局部变换，不要用 matrixWorld：
+          //   合并产物会被 parentGroup.add() 挂回同一个父节点，父节点每帧的
+          //   scale/position（updateFromPose 驱动）会再作用一次。若这里烘焙世界变换，
+          //   就变成 parentGroup.matrixWorld × (matrixWorld × vertex) 二次变换 ——
+          //   帽子飞到头顶上方、徽章/纽扣错位、头身分离（静默视觉回归，无 JS 错误）。
+          //   parentGroup.updateMatrixWorld(true) 已刷新 m.matrix，直接用即可。
+          g.applyMatrix4(m.matrix);
+          return g;
+        });
+        const merged = this._simpleMerge(geos);
+        newMeshes.push(new THREE.Mesh(merged, mat));
+      });
+
+      if (newMeshes.length === 0) return;
+
+      // 一次性移除原 mesh、加入合并产物（newMeshes 的数量 = 被合并的材质组数）
+      const toRemove = [];
+      groups.forEach(meshes => { if (meshes.length > 1) toRemove.push(...meshes); });
+      toRemove.forEach(m => parentGroup.remove(m));
+      newMeshes.forEach(m => parentGroup.add(m));
+    },
+
+    /** 极简几何体合并：只处理 position + normal + index。
+     *  依赖 Three.js r152+ 的 indexed geometry（r160 内置满足）。
+     */
+    _simpleMerge(geos) {
+      if (geos.length === 0) return new THREE.BufferGeometry();
+      if (geos.length === 1) return geos[0];
+
+      const totalVerts = geos.reduce((s, g) => s + g.attributes.position.count, 0);
+      const allIndexed = geos.every(g => g.index !== null);
+
+      const posArr = new Float32Array(totalVerts * 3);
+      const normArr = new Float32Array(totalVerts * 3);
+      let idxArr = null;
+      if (allIndexed) {
+        const total = geos.reduce((s, g) => s + g.index.count, 0);
+        idxArr = new Uint32Array(total);
+      }
+
+      let vOff = 0, iOff = 0;
+      geos.forEach(g => {
+        const pos = g.attributes.position, norm = g.attributes.normal;
+        posArr.set(pos.array, vOff * 3);
+        normArr.set(norm.array, vOff * 3);
+        if (allIndexed) {
+          const idx = g.index.array;
+          for (let i = 0; i < idx.length; i++) idxArr[iOff + i] = idx[i] + vOff;
+          iOff += idx.length;
+        }
+        vOff += pos.count;
+      });
+
+      const result = new THREE.BufferGeometry();
+      result.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+      result.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+      if (allIndexed && idxArr) result.setIndex(new THREE.BufferAttribute(idxArr, 1));
+      return result;
     },
 
     isEnabled() { return this._enabled; },
