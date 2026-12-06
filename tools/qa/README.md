@@ -169,6 +169,7 @@ node tools/qa/replay-detector.cjs --expect=none
 | `replay-detector.cjs` | 离线 | 真实骨架 fixture 重放判定（纯 Node，零浏览器零真人） | pass=12 fail=0（4 份站立 fixture） |
 | `synth-gait.cjs` | 工具 | 运动学合成步态序列（左右踝交替 + 帧率抖动）—— **仅供链路自洽，非真人数据** | — |
 | `verify-gait-replay.cjs` | 离线 | 多帧重放链的**时间轴自洽性**：真实时间戳 vs 压缩时间戳对照 | pass=7 fail=0 |
+| `verify-jump-target-gate.cjs` | 离线 | 跳跃段 squat/walk 混串是否为真缺陷：同一份真机数据 A/B 切换 targetAction | pass=7 fail=0（门控后 squat/walk=0） |
 | `capture-gait-fixture.cjs` | 真机 | 采集多帧步态序列（`walk\|run\|jump`）→ 紧凑 fixture + 真机金标准，采完立即离线对账 | 帧数 ≥30 且重放与金标准一致 |
 | `capture-landmarks.cjs` | 采集 | 图片 → MediaPipe IMAGE 模式 → landmark fixture（含取景体检） | 33 landmarks + 取景 PASS |
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
@@ -203,6 +204,12 @@ WALK 刻意**不被** `fast` 挡住：关卡 1~5 关有大量 walk 段，玩家�
 
 > 「真机命中 15 次」不足以证明实现正确（可能来自噪声偶然满足条件），
 > 必须配合可控合成测试做逻辑层验证。
+
+**「跳跃段混 squat/walk」是自由判定假象，不是缺陷**（`verify-jump-target-gate.cjs`）：
+真机采集 fixture 时 `targetAction=null`，判定顺序里 squat 分支在 jump 之前，
+把跳跃中的屈膝/抬腿帧判成 squat×14/walk×4；真实关卡 jump 段会 `setTargetAction('jump')`，
+`want()` 门控掉 squat/walk/run 分支，同一份数据重放出来是 jump×74 / squat=0 / walk=0，
+最长连续 jump 段 670ms（防抖门槛 300ms）。改判定逻辑后跑该脚本零真人复核。
 
 ### 八动作真机验证（v5）
 
