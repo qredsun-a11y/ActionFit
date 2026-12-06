@@ -13,6 +13,11 @@ node tools/qa/test-jump-detect.cjs     # jump 判定 → 期望 失败 0 / 10
 # 2) 离线重放（无需浏览器、无需真人，用入库的真实骨架 fixture）
 node tools/qa/replay-detector.cjs --expect=none   # 全量重放 → 期望 SUMMARY pass=24 fail=0
 node tools/qa/verify-gait-replay.cjs              # 多帧时间轴自洽 → 期望 SUMMARY pass=7 fail=0
+node tools/qa/verify-jump-target-gate.cjs        # 跳跃 target 门控裁定 → 期望 pass=7 fail=0
+
+# 2b) 全关卡计分链路离线通关（无需浏览器/真人，虚拟时钟驱动真实 game.js）
+node tools/qa/verify-all-levels-scoring.cjs      # 10 关全跑 → 期望 120 项 PASS / 0 FAIL
+node tools/qa/verify-game-scoring.cjs            # 计分单元测试 → 期望 pass=27 fail=0
 
 # 3) headless 浏览器回归（脚本会自启 Chrome，无需手动准备）
 node tools/qa/verify-actions-refactor.cjs   # 动作单一数据源 → 期望 SUMMARY pass=12 fail=0
@@ -170,6 +175,8 @@ node tools/qa/replay-detector.cjs --expect=none
 | `synth-gait.cjs` | 工具 | 运动学合成步态序列（左右踝交替 + 帧率抖动）—— **仅供链路自洽，非真人数据** | — |
 | `verify-gait-replay.cjs` | 离线 | 多帧重放链的**时间轴自洽性**：真实时间戳 vs 压缩时间戳对照 | pass=7 fail=0 |
 | `verify-jump-target-gate.cjs` | 离线 | 跳跃段 squat/walk 混串是否为真缺陷：同一份真机数据 A/B 切换 targetAction | pass=7 fail=0（门控后 squat/walk=0） |
+| `verify-all-levels-scoring.cjs` | 离线 | **全 10 关计分链路通关**：虚拟时钟驱动真实 game.js 逐段命中→结算，分数对账 + combo 满分 | 120 项 PASS / 0 FAIL（10 关 × 12 项） |
+| `verify-game-scoring.cjs` | 离线 | 计分链路单元测试（同段去重、combo 封顶、stop 不改状态、完成率封顶） | pass=27 fail=0 |
 | `capture-gait-fixture.cjs` | 真机 | 采集多帧步态序列（`walk\|run\|jump`）→ 紧凑 fixture + 真机金标准，采完立即离线对账 | 帧数 ≥30 且重放与金标准一致 |
 | `capture-landmarks.cjs` | 采集 | 图片 → MediaPipe IMAGE 模式 → landmark fixture（含取景体检） | 33 landmarks + 取景 PASS |
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
