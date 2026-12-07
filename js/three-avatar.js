@@ -81,7 +81,7 @@
         this._renderer.setClearColor(0x000000, 0);
         this._scene = new THREE.Scene();
         this._camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-        // 角色位于原点，相机正面稍偏上
+        // 初值；竖屏黄金构图由 resize() 覆盖（z=6.41 / lookAt y=1.38）
         this._camera.position.set(0, 0.2, 6.2);
         this._camera.lookAt(0, 0.1, 0);
 
@@ -137,8 +137,10 @@
       const joints = this._joints = {};
       const jointKeys = Object.keys(L);
       jointKeys.forEach(k => {
+        // 🔧 黄金头身比后 NOSE 关节球也要隐藏：它本该藏在头里，头缩到 0.653 后
+        //   从帽子上方露出成浅棕球（截图确认）。面部已有口鼻/粉鼻 mesh，不需要关节球。
         const isCore = k === 'LEFT_HIP' || k === 'RIGHT_HIP' ||
-                       k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER';
+                       k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER' || k === 'NOSE';
         const isFoot = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0;
         const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 8, 6);
         const mat = isFoot ? khaki : fur;
@@ -214,25 +216,27 @@
       // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
       const head = new THREE.Group();
       this._head = head;
-      // 🔧 头部整体等比缩放：0.9→0.82（P2：头略大，缩小后与肩宽更协调）。
-      // 兼顾 headless 小肩宽与真人大肩宽（0.30）；等比缩放保持五官/帽/耳比例不变。
-      // ⚠️ 这里与 _applyPoints 里的 `0.82 * grow` 是同一口径，两处必须同步改。
-      head.scale.set(0.82, 0.82, 0.82);
+      // 🔧 黄金头身比：不含耳头高:躯干高 = 1:1.618。
+      //   实测（默认站姿）不含耳头高 0.501、躯干 0.645 → 比值 0.777，头偏小；
+      //   目标头高 0.645/1.618≈0.399，故 head scale 0.82×0.796≈0.653。
+      // ⚠️ 这里与 _applyPoints 里的 `0.653 * grow` 是同一口径，两处必须同步改。
+      head.scale.set(0.653, 0.653, 0.653);
 
       // 头颅（略宽，偏方下颌 → 男性化）
       const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), fur);
       skull.scale.set(1.05, 0.95, 1.0);
       head.add(skull);
 
-      // 口鼻（前突，浅毛）
-      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), furLight);
-      muzzle.position.set(0, -0.10, 0.22);
+      // 口鼻（前突，浅毛）—— 黄金头身比后头缩到 0.653，口鼻需同比收小，
+      //   否则会从两耳之间的缝隙露出，在帽子上方形成突兀的浅色球（截图确认）。
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), furLight);
+      muzzle.position.set(0, -0.09, 0.19);
       muzzle.scale.set(1, 0.8, 0.9);
       head.add(muzzle);
 
       // 粉鼻
-      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), earIn);
-      nose.position.set(0, -0.06, 0.35);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), earIn);
+      nose.position.set(0, -0.05, 0.28);
       head.add(nose);
 
       // 门牙（兔子标志）—— 缩小到只露上边缘，消除「龅牙面具」感
@@ -263,11 +267,13 @@
       this._ears = [];
       [-1, 1].forEach(s => {
         const ear = new THREE.Group();
+        // 🔧 黄金耳头比：耳:头(不含耳)=1:1.618。头缩到 0.653 后耳朵同比缩到 0.558，
+        //   需再放大 1.16 倍到 0.645（= 新头高 0.399×1.618），长耳跟随动画更明显。
         const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), fur);
-        outer.scale.set(0.8, 4.2, 0.6);
+        outer.scale.set(0.8, 4.87, 0.6);
         ear.add(outer);
         const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), earIn);
-        inner.scale.set(0.7, 3.8, 0.45);
+        inner.scale.set(0.7, 4.41, 0.45);
         inner.position.set(0, 0.01, 0.045);
         ear.add(inner);
         ear.position.set(0.22 * s, 0.48, 0.12);
@@ -278,15 +284,17 @@
       });
 
       // ===== 原创警官大檐帽（藏青 + 金色帽墙边，非朱迪警帽）=====
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 14), straw);
+      // 🔧 黄金头身比后帽冠需加宽：头缩到 0.653、口鼻(muzzle)相对头部变大，
+      //   旧帽冠 0.17 太窄会从两耳间露出浅色口鼻球；加宽帽冠/帽檐盖住头顶。
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.03, 14), straw);
       brim.position.y = 0.14;   // 帽檐上移避让眼睛（相对帽冠下缘）
       head.add(brim);
       // 帽檐金色包边（警帽标志，田园草帽没有）
-      const brimEdge = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.012, 6, 20), gold);
+      const brimEdge = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.012, 6, 20), gold);
       brimEdge.rotation.x = Math.PI / 2;
       brimEdge.position.y = 0.152;
       head.add(brimEdge);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.19, 12), straw);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.19, 12), straw);
       crown.position.y = 0.26;
       head.add(crown);
       // 金色帽墙带
@@ -395,8 +403,10 @@
       root.add(body);
 
       // 绒球尾巴（固定在髋部后方）
+      // 🔧 黄金头身比后头缩小，旧 y=0.74/z=-0.3 的尾巴会从两耳之间露到头顶（真机截图确认）。
+      //   下移到髋后、后移藏进制服阴影：y=0.55, z=-0.45，正面视角完全不可见。
       this._tail = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), furLight);
-      this._tail.position.set(0, 0.74, -0.3);
+      this._tail.position.set(0, 0.55, -0.45);
       root.add(this._tail);
 
       // 命中光环
@@ -409,6 +419,29 @@
       );
       this._glow.position.z = -0.5;
       root.add(this._glow);
+
+      // 🔧 脚底地面光圈（黄金构图）：水平圆环 + 中心圆盘，稳固视觉重心，
+      //   消除纯黑背景下「角色悬空」的空间感缺失。金色调与制服饰边呼应（非赛博霓虹，
+      //   避免与神州田园警官风格冲突）。直径与身高比≈0.618。挂 root 不进合批，常显。
+      //   ⚠️ 挂在 root 而非 body：body 每帧随骨架缩放/位移，光圈应固定在世界地面。
+      this._groundRing = new THREE.Group();
+      const ringOuter = new THREE.Mesh(
+        new THREE.RingGeometry(0.55, 0.62, 40),
+        new THREE.MeshBasicMaterial({ color: 0xe3b64e, transparent: true, opacity: 0.45,
+          side: THREE.DoubleSide, depthWrite: false })
+      );
+      const ringInner = new THREE.Mesh(
+        new THREE.RingGeometry(0.22, 0.25, 32),
+        new THREE.MeshBasicMaterial({ color: 0xe3b64e, transparent: true, opacity: 0.3,
+          side: THREE.DoubleSide, depthWrite: false })
+      );
+      ringOuter.rotation.x = -Math.PI / 2;
+      ringInner.rotation.x = -Math.PI / 2;
+      this._groundRing.add(ringOuter, ringInner);
+      // 黄金构图把脚底推到屏幕 0.99，真正地面圈会出画；改为脚踝高度的装饰环，
+      // 视觉上仍在脚下、提供落地感，且不侵入底部 UI（0.9~1.0）。
+      this._groundRing.position.y = -0.72;
+      this._scene.add(this._groundRing);    // 加 scene 而非 root，避免受 root 变换影响
 
       // 初始站姿
       this._applyDefaultPose();
@@ -636,15 +669,14 @@
       // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
       if (sl && sr) {
         const neckX = (sl[0] + sr[0]) / 2;
-        // 🔧 方案A：头随骨架尺度等比放大（0.82 × grow）。近距离玩家躯干被放大时，
-        // 头若固定 0.82 就会显得「头小身宽像木架」；远距离 grow=1 仍是定档 0.82（P2 缩小）。
-        // ⚠️ 与 _buildAvatar 里 head.scale.set(0.82) 同口径，两处必须同步。
-        this._head.scale.setScalar(0.82 * grow);
-        // 🔧 头位：头 Group 原点放在肩点上方 0.20×grow。头半径 ≈ 0.27×0.95×0.82×grow
-        //   ≈ 0.21×grow，因此头底落在肩点下方 0.01×grow，正好接上制服上衣顶
-        //   （制服顶比肩点低约 0.044×s），消除头颈之间的背景空隙。
-        //   旧值 0.34 会把头底顶到肩点上方 0.13，与制服顶之间留出 0.159 的可见缝隙。
-        const neckY = Math.max(sl[1], sr[1]) + 0.20 * grow;
+        // 🔧 黄金头身比：0.653 × grow（头:躯干=1:1.618 定档）。
+        // ⚠️ 与 _buildAvatar 里 head.scale.set(0.653) 同口径，两处必须同步。
+        this._head.scale.setScalar(0.653 * grow);
+        // 🔧 头位：头缩到 0.653×grow（黄金头身比）后，头半径从 0.21×grow 降到
+        //   0.27×0.95×0.653≈0.168×grow，头底相对上移 0.044×grow → neckY 系数
+        //   从 0.20 下调到 0.156 补偿，头底重新接上制服顶（gap≈0.02）。
+        //   ⚠️ 与 head scale 0.653 联动：改头大小必须同步调这里。
+        const neckY = Math.max(sl[1], sr[1]) + 0.156 * grow;
         const neckZ = ((sl[2] || 0) + (sr[2] || 0)) / 2;
         this._head.position.set(neckX, neckY, neckZ);
         // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
@@ -702,6 +734,22 @@
         const s = 1 + (1 - this._pulse) * 0.4;
         this._glow.scale.set(s, s, s);
       }
+      // 🔧 近距离自适应：真人靠近摄像头时 grow>1（头/四肢/躯干等比放大），
+      //   固定相机+z=6.09 会让 near 档耳朵被裁、腿出画（截图确认）。
+      //   按 grow 后移相机保持角色完整入镜；lookAt y 同步上移维持腰线≈0.618。
+      //   grow = head.scale.x/0.653（与定档同口径），平滑钳制到 1~1.5。
+      if (this._camBaseZ && !this._manualCamera) {
+        // 取 head grow 与 body 躯干缩放的较大者：near 档肩宽兜底会把 body 撑到 1.65，
+        // 超过 head grow 1.388，只看 head 会导致腿仍被裁。
+        const headGrow = this._head.scale.x / 0.653;
+        const bodyGrow = Math.max(this._body.scale.y, this._body.scale.x / 1.2);
+        // near 档躯干被肩宽兜底撑到 1.65（X），比 Y 的 1.388 更大；取 X/Y 较大者
+        // 再乘 1.12 余量，保证极端站姿下耳朵/脚底完整入镜。
+        const g = Math.max(1, Math.min(2.2, Math.max(headGrow, bodyGrow) * 1.12));
+        this._camera.position.z = this._camBaseZ * g;
+        this._camera.position.y = this._camLookY * g;
+        this._camera.lookAt(0, this._camLookY * g, 0);
+      }
       this._renderer.render(this._scene, this._camera);
     },
 
@@ -718,9 +766,20 @@
       this._renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
       this._renderer.setSize(w, h, false);
       this._camera.aspect = w / h;
-      // 窄屏时拉远相机，保证角色完整入镜
+      // 🔧 黄金构图（竖屏）：角色总高占屏 0.618、腰线对齐自上而下 0.618 分割线。
+      //   实测 .stage 522×856、fov42°、头身比调整后角色世界高 2.889：
+      //     z = charH/(2·tan(fov/2)·0.618) ≈ 6.09（原 7.6 太远，角色仅占 0.52）
+      //     lookAt y ≈ 1.35（原 0.1 太低，腰线在 0.372 偏上）
+      //   结果：头顶 ~0.36 / 腰 ~0.618 / 脚底 ~0.98。
+      //   横屏维持原值 6.2，避免破坏宽屏构图。
       const aspect = w / h;
-      this._camera.position.z = aspect < 0.8 ? 7.6 : 6.2;
+      const portrait = aspect < 0.8;
+      this._portrait = portrait;
+      this._camBaseZ = portrait ? 6.09 : 6.2;
+      this._camLookY = portrait ? 1.35 : 0.1;
+      this._camera.position.z = this._camBaseZ;
+      this._camera.position.y = portrait ? 1.35 : 0.2;
+      this._camera.lookAt(0, this._camLookY, 0);
       this._camera.updateProjectionMatrix();
     },
 

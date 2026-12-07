@@ -65,8 +65,9 @@ const sw = Number(process.argv[2]) || 0.30;
     put(lm,27,0.46,0.86); put(lm,28,0.54,0.86);
     a.updateFromPose(lm);
 
-    // 默认站姿（grow=1）下角色比近距离档矮一截；z=5.0 时 fov42° 可见高约 3.84，
-    // 足够装下全身且角色占画面约 3/4。视线中心对准躯干，耳朵/脚底留边。
+    // 立绘独立相机：禁止游戏自适应覆盖（_manualCamera），头定档已改 0.653。
+    // z=5.0 时 fov42° 可见高约 3.84，足够装下全身且角色占画面约 3/4。
+    a._manualCamera = true;
     a._camera.position.set(0, 0.85, 5.0);
     a._camera.lookAt(0, 0.85, 0);
     a._camera.updateProjectionMatrix();
@@ -78,7 +79,7 @@ const sw = Number(process.argv[2]) || 0.30;
       camZ:a._camera.position.z, canvas:[c.width,c.height],
       headBottom:+bbHead.min.y.toFixed(3), bodyTop:+bbBody.max.y.toFixed(3),
       neckGap:+(bbHead.min.y-bbBody.max.y).toFixed(3),
-      grow:+(a._head.scale.x/0.82).toFixed(3)});
+      grow:+(a._head.scale.x/0.653).toFixed(3)});
   })()`);
   console.log('PREP=' + prep);
   if (String(prep).indexOf('FAIL') === 0 || String(prep) === 'NO_CANVAS') {

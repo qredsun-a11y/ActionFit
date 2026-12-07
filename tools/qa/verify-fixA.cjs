@@ -112,18 +112,21 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
       info.neckGap >= -0.05 && info.neckGap <= 0.10,
       `neckGap=${info.neckGap}（头底 ${info.headBottom} - 制服顶 ${info.bodyTop}）`);
     if (c.name === 'far-normal') {
-      check('远距零回归 headScale=0.82（P2 新定档）', Math.abs(info.headScale - 0.82) < 0.02, 'head=' + info.headScale);
+      // 黄金头身比：头不含耳高:躯干=1:1.618 → head scale 定档 0.653
+      check('远距 headScale=0.653（黄金头身比定档）', Math.abs(info.headScale - 0.653) < 0.02, 'head=' + info.headScale);
       check('远距零回归 四肢=1.0', Math.abs(info.limbX - 1.0) < 0.05, 'limb=' + info.limbX);
-      // 黄金比例定档：躯干 1.5→1.2 后远距比从 1.69 降到 1.35（肩点同步内收 UPPER_X=0.86）
-      check('远距 body/head 比≈1.35（黄金比例定档）', Math.abs(info.ratio - 1.35) < 0.15, 'ratio=' + info.ratio);
+      // 远距实测比值：头缩到 0.653 后从 1.35 升到 1.70
+      check('远距 body/head 比≈1.70', Math.abs(info.ratio - 1.70) < 0.15, 'ratio=' + info.ratio);
     } else {
-      check(c.name + ' 头随 grow 放大（>0.82）', info.headScale > 0.82, 'head=' + info.headScale);
-      // 黄金比例：收窄躯干后四档比值 1.95~2.32（原 2.44~2.70），2.4 为新上限
-      check(c.name + ' body/head 比受控（≤2.4，原 2.75）', info.ratio <= 2.4, 'ratio=' + info.ratio);
-      // 四肢按 grow 等比放大（grow = headScale/0.82）；body.X 可独立撑宽，不再要求同步
-      const grow = info.headScale / 0.82;
+      check(c.name + ' 头随 grow 放大（>0.653）', info.headScale > 0.653, 'head=' + info.headScale);
+      // 头缩小后 body/head 比升到 2.45~2.91，3.0 为新上限
+      check(c.name + ' body/head 比受控（≤3.0）', info.ratio <= 3.0, 'ratio=' + info.ratio);
+      // 四肢按 grow 等比放大：grow = torsoH/0.98 = (hip-shoulder)×SCALE/0.98，
+      // ⚠️ 不能用 bodyScale 反推 —— near 档 bodyScale=1.65 是肩宽兜底撑宽后的值，
+      //    不是真实 grow（真实 1.388）。headScale/0.82 也因头定档改 0.653 而失真。
+      const grow = +(((c.hip - c.sh) * 3.4) / 0.98).toFixed(3);
       check(c.name + ' 四肢与 grow 同步', Math.abs(info.limbX - grow) < 0.08,
-        `limb=${info.limbX} vs grow=${grow.toFixed(3)}`);
+        `limb=${info.limbX} vs grow=${grow}`);
       check(c.name + ' 躯干盖住肩点（gap≤0）', info.gap <= 0,
         `gap=${info.gap}（肩点半宽-躯干半宽）`);
       check(c.name + ' 袖肩球已启用（2 个）', info.sleeves === 2, 'sleeves=' + info.sleeves);
