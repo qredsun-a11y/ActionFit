@@ -158,7 +158,12 @@
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
         const color = isLeg ? 0x162b47 : isArm ? 0xd2a679 : 0x1e3a5f;
-        const geo = new THREE.CylinderGeometry(0.09, 0.09, 1, 6);
+        // 🔧 黄金比例：腿骨改「上粗下细」锥形（髋端 0.12 → 踝端 0.07），
+        //   消除两根等粗筷子插地的观感，增加力量感。手臂维持等粗。
+        //   注意圆柱原点在底部（translate 后半），top=正 Y 端=关节 b 端。
+        const geo = isLeg
+          ? new THREE.CylinderGeometry(0.07, 0.12, 1, 6)
+          : new THREE.CylinderGeometry(0.09, 0.09, 1, 6);
         geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
         const mat = new THREE.MeshLambertMaterial({ color });
         const m = new THREE.Mesh(geo, mat);
@@ -178,20 +183,28 @@
         return m;
       });
 
-      // 🔧 P0 骨架联动覆盖件（6 个 Capsule，r160 内置）：
-      //   2 上臂袖筒（SHOULDER→ELBOW，藏青制服色）+ 4 腿裤段（HIP→KNEE、KNEE→ANKLE，深藏青）。
+      // 🔧 P0 骨架联动覆盖件（8 个 Capsule，r160 内置）：
+      //   2 上臂袖筒（SHOULDER→ELBOW）+ 2 前臂短袖（ELBOW→WRIST 近肘段）+ 4 腿裤段。
       //   贴着 _boneMeshes 同款逻辑每帧定位/朝向/拉长，消除「裤子椭球 ↔ 腿圆柱」空隙
-      //   和「裸肉手臂木棍」感。前臂段保留 fur 色（露毛手腕），不覆盖。
+      //   和「裸肉手臂木棍」感。前臂只盖近肘 45%，远端露毛手腕（保留兔子特征）。
       //   全部挂 root（动态件），不进 head/body 的静态合批。
       this._limbCovers = BONES.map(pair => {
         const isUpperArm = pair[0].indexOf('SHOULDER') >= 0 && pair[1].indexOf('ELBOW') >= 0;
-        const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0;
-        if (!isUpperArm && !isLeg) return null;   // 前臂不覆盖，露出毛手腕
-        const mat = isUpperArm ? uniform : uniform2;
+        const isForearm = pair[0].indexOf('ELBOW') >= 0 && pair[1].indexOf('WRIST') >= 0;
+        const isThigh = pair[0].indexOf('HIP') >= 0;
+        const isShin = pair[0].indexOf('KNEE') >= 0;
+        const isLeg = isThigh || isShin;
+        if (!isUpperArm && !isForearm && !isLeg) return null;
+        const mat = isUpperArm || isForearm ? uniform : uniform2;
+        // 🔧 黄金比例：腿段按「上粗下细」分档（大腿 0.135 / 小腿 0.10），
+        //   与锥形腿骨同向，消除筷子腿；袖筒维持 0.105。
         // CapsuleGeometry(radius, length=1, capSeg=4, radialSeg=6)，原点在中心
-        const geo = new THREE.CapsuleGeometry(isUpperArm ? 0.105 : 0.115, 1, 4, 6);
+        const radius = isUpperArm || isForearm ? 0.105 : isThigh ? 0.135 : 0.10;
+        const geo = new THREE.CapsuleGeometry(radius, 1, 4, 6);
         const m = new THREE.Mesh(geo, mat);
         m.userData.pair = pair;
+        // 前臂短袖：只覆盖近肘 45%，通过驱动层的 shrink 标记实现（见 _applyPoints）
+        if (isForearm) m.userData.frac = 0.45;
         m.visible = false;
         root.add(m);
         return m;
@@ -297,18 +310,19 @@
       this._body = body;
 
       // 制服上衣（圆润椭球）
-      // 🔧 横向放宽到 1.5：真人肩宽归一化约 0.30（headless 假骨架仅 0.12），
-      // 映射后肩关节 x≈±0.66，原躯干宽 0.9 盖不住 → 肩关节/骨骼裸露成倒三角。
-      // 1.5x 后躯干宽约 1.08，覆盖真人大肩宽，肩部落在制服内。
+      // 🔧 黄金比例：横向 1.5→1.2（收窄 20%，消除「横向压扁的蘑菇」）。
+      //   之所以能收窄而不裸露肩关节：_lmToPoints 的 UPPER_X=0.86 已把肩点内收 14%，
+      //   兜底 needX 同步改用 0.432 基准（见 _applyPoints），四档仍盖住肩点。
+      //   ⚠️ 基准半宽 0.432 = 0.36×1.2，两处必须同步改。
       const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), uniform);
-      shirt.scale.set(1.5, 0.85, 0.62);
+      shirt.scale.set(1.2, 0.80, 0.60);  // y 0.85→0.80：缩短上半身，显腿长
       shirt.position.y = 0.10;   // 下摆下移，压住裤腰消接缝
       body.add(shirt);
 
       // 制服裤子（更深藏青）—— 保留当「腰胯」，往下延伸包住两条裤腿顶端
-      // （原 0.72/-0.2 时椭球底在髋关节上方，腿像从圆底垂下形成断层）
+      // 🔧 横向同步 1.5→1.2，基准半宽 0.408 = 0.34×1.2；y 0.9→0.8 配合上半身收短
       const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), uniform2);
-      pants.scale.set(1.5, 0.9, 0.62);
+      pants.scale.set(1.2, 0.8, 0.60);
       pants.position.y = -0.26;
       body.add(pants);
 
@@ -371,10 +385,11 @@
       leafMesh.position.set(0.2, 0.27, 0.2);
       body.add(leafMesh);
 
-      // 浅色肚皮（制服下摆露出的毛）—— 压扁下移，更像下摆漏出而非椭圆补丁
+      // 浅色肚皮（制服下摆露出的毛）—— 再压扁收窄，消除腰线「鼓出来的球形缝隙」。
+      // 旧 (0.8,0.75,0.42) 在收窄制服后相对过大，像贴了个白球；改为更扁更窄、贴住下摆。
       const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), furLight);
-      belly.scale.set(0.8, 0.75, 0.42);
-      belly.position.set(0, -0.12, 0.17);
+      belly.scale.set(0.62, 0.52, 0.30);
+      belly.position.set(0, -0.11, 0.16);
       body.add(belly);
 
       root.add(body);
@@ -399,8 +414,17 @@
       this._applyDefaultPose();
     },
 
-    /** 坐标映射常量：真实骨架与默认站姿必须共用，杜绝坐标系漂移导致四肢蜘蛛化 */
-    _MAP: { SCALE: 3.4, ANCHOR_X: 0.5, ANCHOR_Y: 0.88, GROUND_Y: -0.62 },
+    /** 坐标映射常量：真实骨架与默认站姿必须共用，杜绝坐标系漂移导致四肢蜘蛛化
+     *  🔧 黄金比例（2026-12-07）：x 轴按部位分区缩放，一次调整同时解决
+     *    「躯干横宽像蘑菇」与「双腿并拢像筷子」——上肢收窄 14%（肩点内收），
+     *    下肢放宽 22%（髋/膝/踝外移，拉开头距）。只作用于显示层，
+     *    pose.js 的动作判定读原始归一化 landmarks，完全不受影响。
+     */
+    _MAP: {
+      SCALE: 3.4, ANCHOR_X: 0.5, ANCHOR_Y: 0.88, GROUND_Y: -0.62,
+      UPPER_X: 0.86,   // 肩/肘/腕：收窄，消除横向超宽躯干
+      LOWER_X: 1.22,   // 髋/膝/踝：放宽，拉开双腿间距
+    },
 
     /** 归一化 landmarks → 3D 关节坐标（唯一的映射入口）
      *  🔧 修复：旧版默认站姿硬编码了另一套坐标，与这里的映射不兼容，
@@ -409,13 +433,20 @@
      */
     _lmToPoints(lm, ok) {
       const M = this._MAP;
+      // 部位分区 x 系数：上肢收窄 / 下肢放宽，中间部位（鼻）不缩放
+      const UPPER = [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_ELBOW, L.RIGHT_ELBOW,
+                     L.LEFT_WRIST, L.RIGHT_WRIST];
+      const LOWER = [L.LEFT_HIP, L.RIGHT_HIP, L.LEFT_KNEE, L.RIGHT_KNEE,
+                     L.LEFT_ANKLE, L.RIGHT_ANKLE];
       const to3D = (idx) => {
         const q = lm[idx];
         if (!q || (ok && !ok(idx))) return null;
         // z：MediaPipe 相对深度，轻微前后倾
         const z = -(q.z || 0) * M.SCALE * 0.35;
+        const fx = UPPER.indexOf(idx) >= 0 ? M.UPPER_X
+                 : LOWER.indexOf(idx) >= 0 ? M.LOWER_X : 1;
         return [
-          (q.x - M.ANCHOR_X) * M.SCALE,
+          (q.x - M.ANCHOR_X) * M.SCALE * fx,
           (M.ANCHOR_Y - q.y) * M.SCALE + M.GROUND_Y,
           z,
         ];
@@ -564,8 +595,16 @@
           const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
           if (len > maxBone || len < 0.01) { mesh.visible = false; return; }
           mesh.visible = true;
-          mesh.position.set((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);
-          mesh.scale.set(grow, len, grow);
+          // 前臂短袖只盖近肘 frac 段：起点仍是 pa（肘），长度 = len×frac，
+          // 中心 = pa + 方向×(len×frac/2)。远端露毛手腕。
+          const frac = mesh.userData.frac || 1;
+          const segLen = len * frac;
+          mesh.position.set(
+            pa[0] + dx / len * segLen / 2,
+            pa[1] + dy / len * segLen / 2,
+            pa[2] + dz / len * segLen / 2
+          );
+          mesh.scale.set(grow, segLen, grow);
           mesh.quaternion.setFromUnitVectors(
             new THREE.Vector3(0, 1, 0),
             new THREE.Vector3(dx / len, dy / len, dz / len)
@@ -634,12 +673,13 @@
         const torsoH = Math.abs(shoulderMidY - hipMidY);
         const s = Math.max(0.6, Math.min(1.5, torsoH / 0.98));
         // 🔧 极端肩宽兜底：肩点 X 由 (q.x-0.5)×3.4 决定，与 torsoH 无关。
-        //   极近距真人肩宽可到 0.46 归一化 → 肩点半宽 0.782，而均匀缩放 s≈1.39
-        //   时躯干半宽仅 0.36×1.5×1.39≈0.75 → 手臂根部裸露 3cm（悬空木棍）。
+        //   极近距真人肩宽 0.46 归一化 → 经 UPPER_X=0.86 内收后肩点半宽 0.672，
+        //   而均匀缩放 s≈1.39 时躯干半宽 0.36×1.2×1.39≈0.60 → 仍会裸露。
         //   只在肩点超出躯干时单独撑宽 X（Y/Z 保持 s），正常肩宽零影响。
-        //   0.54 = 制服上衣基准半宽 0.36×1.5；1.06 留一点包裹余量。
+        //   0.432 = 制服上衣基准半宽 0.36×1.2（随椭球收窄同步下调）；1.06 留包裹余量。
+        //   ⚠️ 与 shirt.scale.x 同口径，改椭球宽度必须同步改这里。
         const shoulderHalfX = Math.max(Math.abs(sl[0] - cx), Math.abs(sr[0] - cx));
-        const needX = shoulderHalfX * 1.06 / 0.54;
+        const needX = shoulderHalfX * 1.06 / 0.432;
         const sx = Math.max(s, Math.min(1.7, needX));
         this._body.position.set(cx, cy, cz);
         this._body.scale.set(sx, s, s);

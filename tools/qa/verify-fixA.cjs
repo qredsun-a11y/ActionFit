@@ -77,16 +77,21 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
       put(25,${hpL},${knL});put(26,${hpR},${knR});
       put(27,${hpL},${anL});put(28,${hpR},${anR});
       var a=MF.Avatar3D;a.updateFromPose(lm);a.render(0.016);
-      var bodyW=2*0.36*1.5*a._body.scale.x;
+      // ⚠️ 口径随 shirt.scale.x 1.5→1.2 同步：基准半宽 0.36×1.2=0.432。
+      //   用旧公式 0.36×1.5 会把躯干宽高估 25%，判据失真（ratio 虚高到 2.9）。
+      //   肩点半宽也要乘 UPPER_X=0.86（上肢内收），否则 gap 虚高。
+      var bodyW=2*0.36*1.2*a._body.scale.x;
       var headW=2*0.27*a._head.scale.x;
-      var shoulderHalfX=(${c.sw}/2)*a._MAP.SCALE;
-      var bodyHalf=0.36*1.5*a._body.scale.x;
+      var shoulderHalfX=(${c.sw}/2)*a._MAP.SCALE*a._MAP.UPPER_X;
+      var bodyHalf=0.36*1.2*a._body.scale.x;
       return JSON.stringify({name:'${c.name}',sw:${c.sw},
         bodyScale:+a._body.scale.x.toFixed(3),headScale:+a._head.scale.x.toFixed(3),
         limbX:+a._boneMeshes[0].scale.x.toFixed(3),jointScale:+a._joints.LEFT_SHOULDER.scale.x.toFixed(3),
         bones:a._boneMeshes.length,
         sleeves:(a._sleeves||[]).filter(function(s){return s.visible;}).length,
         covers:(a._limbCovers||[]).filter(function(s){return s&&s.visible;}).length,
+        // 前臂短袖标记：2 个，frac=0.45（近肘 45%，远端露毛手腕）
+        fracTags:(a._limbCovers||[]).filter(function(s){return s&&s.userData.frac===0.45;}).length,
         gap:+(shoulderHalfX-bodyHalf).toFixed(3),
         headBottom:+new THREE.Box3().setFromObject(a._head).min.y.toFixed(3),
         bodyTop:+new THREE.Box3().setFromObject(a._body).max.y.toFixed(3),
@@ -98,7 +103,9 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
     console.log('\n--- ' + c.name + ' ---');
     console.log('  ' + JSON.stringify(info));
     check(c.name + ' 骨骼数=8（内部骨已移除）', info.bones === 8, 'bones=' + info.bones);
-    check(c.name + ' P0袖筒/腿裤覆盖件 6 个启用', info.covers === 6, 'covers=' + info.covers);
+    // 黄金比例：新增 2 个前臂短袖（近肘 45%），覆盖件 6→8
+    check(c.name + ' 袖筒/前臂短袖/腿裤覆盖件 8 个启用', info.covers === 8, 'covers=' + info.covers);
+    check(c.name + ' 前臂短袖 frac=0.45（2 个，露毛手腕）', info.fracTags === 2, 'fracTags=' + info.fracTags);
     // 头颈衔接：头底与制服顶的间隙必须≈0。旧值 neckY=肩点+0.34×grow 时此间隙达 0.159，
     // 画面上头像浮在肩膀上方，但原有 27 项判据全绿 —— 补上这条覆盖真实可见量。
     check(c.name + ' 头颈衔接无空隙（-0.05≤gap≤0.10）',
@@ -107,11 +114,12 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
     if (c.name === 'far-normal') {
       check('远距零回归 headScale=0.82（P2 新定档）', Math.abs(info.headScale - 0.82) < 0.02, 'head=' + info.headScale);
       check('远距零回归 四肢=1.0', Math.abs(info.limbX - 1.0) < 0.05, 'limb=' + info.limbX);
-      check('远距 body/head 比≈1.69（新定档基准）', Math.abs(info.ratio - 1.69) < 0.15, 'ratio=' + info.ratio);
+      // 黄金比例定档：躯干 1.5→1.2 后远距比从 1.69 降到 1.35（肩点同步内收 UPPER_X=0.86）
+      check('远距 body/head 比≈1.35（黄金比例定档）', Math.abs(info.ratio - 1.35) < 0.15, 'ratio=' + info.ratio);
     } else {
       check(c.name + ' 头随 grow 放大（>0.82）', info.headScale > 0.82, 'head=' + info.headScale);
-      // 头缩到 0.82 后比值整体上升；near 档还额外撑宽 body.X，2.7 属预期上限
-      check(c.name + ' body/head 比受控（≤2.75，原 3.1）', info.ratio <= 2.75, 'ratio=' + info.ratio);
+      // 黄金比例：收窄躯干后四档比值 1.95~2.32（原 2.44~2.70），2.4 为新上限
+      check(c.name + ' body/head 比受控（≤2.4，原 2.75）', info.ratio <= 2.4, 'ratio=' + info.ratio);
       // 四肢按 grow 等比放大（grow = headScale/0.82）；body.X 可独立撑宽，不再要求同步
       const grow = info.headScale / 0.82;
       check(c.name + ' 四肢与 grow 同步', Math.abs(info.limbX - grow) < 0.08,
