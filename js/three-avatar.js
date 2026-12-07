@@ -178,14 +178,33 @@
         return m;
       });
 
+      // 🔧 P0 骨架联动覆盖件（6 个 Capsule，r160 内置）：
+      //   2 上臂袖筒（SHOULDER→ELBOW，藏青制服色）+ 4 腿裤段（HIP→KNEE、KNEE→ANKLE，深藏青）。
+      //   贴着 _boneMeshes 同款逻辑每帧定位/朝向/拉长，消除「裤子椭球 ↔ 腿圆柱」空隙
+      //   和「裸肉手臂木棍」感。前臂段保留 fur 色（露毛手腕），不覆盖。
+      //   全部挂 root（动态件），不进 head/body 的静态合批。
+      this._limbCovers = BONES.map(pair => {
+        const isUpperArm = pair[0].indexOf('SHOULDER') >= 0 && pair[1].indexOf('ELBOW') >= 0;
+        const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0;
+        if (!isUpperArm && !isLeg) return null;   // 前臂不覆盖，露出毛手腕
+        const mat = isUpperArm ? uniform : uniform2;
+        // CapsuleGeometry(radius, length=1, capSeg=4, radialSeg=6)，原点在中心
+        const geo = new THREE.CapsuleGeometry(isUpperArm ? 0.105 : 0.115, 1, 4, 6);
+        const m = new THREE.Mesh(geo, mat);
+        m.userData.pair = pair;
+        m.visible = false;
+        root.add(m);
+        return m;
+      });
+
       // ===== 头部 Group：兔子头 + 长耳 + 五官 + 稻草帽 =====
       // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
       const head = new THREE.Group();
       this._head = head;
-      // 🔧 头部整体等比缩放到 0.9：兼顾 headless 小肩宽与真人大肩宽（0.30）。
-      // 0.76 在真机上头太小、被宽躯干挤得不成比例；0.9 配合移除颈骨后头完整露出。
-      // 等比缩放保持五官/帽/耳比例不变。
-      head.scale.set(0.9, 0.9, 0.9);
+      // 🔧 头部整体等比缩放：0.9→0.82（P2：头略大，缩小后与肩宽更协调）。
+      // 兼顾 headless 小肩宽与真人大肩宽（0.30）；等比缩放保持五官/帽/耳比例不变。
+      // ⚠️ 这里与 _applyPoints 里的 `0.82 * grow` 是同一口径，两处必须同步改。
+      head.scale.set(0.82, 0.82, 0.82);
 
       // 头颅（略宽，偏方下颌 → 男性化）
       const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), fur);
@@ -203,19 +222,24 @@
       nose.position.set(0, -0.06, 0.35);
       head.add(nose);
 
-      // 门牙（兔子标志）
-      const toothGeo = new THREE.BoxGeometry(0.075, 0.065, 0.025);
+      // 门牙（兔子标志）—— 缩小到只露上边缘，消除「龅牙面具」感
+      const toothGeo = new THREE.BoxGeometry(0.045, 0.035, 0.02);
       [-1, 1].forEach(s => {
         const t = new THREE.Mesh(toothGeo, new THREE.MeshLambertMaterial({ color: 0xfffdf5 }));
-        t.position.set(0.043 * s, -0.17, 0.325);
+        t.position.set(0.026 * s, -0.16, 0.325);
         head.add(t);
       });
 
-      // 眼睛 + 粗眉（男性化）
+      // 眼睛（放大 + 白色高光，增加灵动感）+ 粗眉（男性化）
+      const eyeShine = new THREE.MeshBasicMaterial({ color: 0xffffff });
       [-1, 1].forEach(s => {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), dark);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), dark);
         eye.position.set(0.11 * s, 0.03, 0.245);
         head.add(eye);
+        // 高光球：偏左上、贴在眼球表面（观察者视角 x 负为左）
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), eyeShine);
+        shine.position.set(0.11 * s - 0.014, 0.045, 0.288);
+        head.add(shine);
         const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 0.025), dark);
         brow.position.set(0.11 * s, 0.105, 0.25);
         brow.rotation.z = -0.16 * s; // 眉毛略压低，坚毅感
@@ -242,12 +266,12 @@
 
       // ===== 原创警官大檐帽（藏青 + 金色帽墙边，非朱迪警帽）=====
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.03, 14), straw);
-      brim.position.y = 0.16;
+      brim.position.y = 0.14;   // 帽檐上移避让眼睛（相对帽冠下缘）
       head.add(brim);
       // 帽檐金色包边（警帽标志，田园草帽没有）
       const brimEdge = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.012, 6, 20), gold);
       brimEdge.rotation.x = Math.PI / 2;
-      brimEdge.position.y = 0.172;
+      brimEdge.position.y = 0.152;
       head.add(brimEdge);
       const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.19, 12), straw);
       crown.position.y = 0.26;
@@ -278,30 +302,34 @@
       // 1.5x 后躯干宽约 1.08，覆盖真人大肩宽，肩部落在制服内。
       const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), uniform);
       shirt.scale.set(1.5, 0.85, 0.62);
-      shirt.position.y = 0.14;
+      shirt.position.y = 0.10;   // 下摆下移，压住裤腰消接缝
       body.add(shirt);
 
-      // 制服裤子（更深藏青）
+      // 制服裤子（更深藏青）—— 保留当「腰胯」，往下延伸包住两条裤腿顶端
+      // （原 0.72/-0.2 时椭球底在髋关节上方，腿像从圆底垂下形成断层）
       const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), uniform2);
-      pants.scale.set(1.5, 0.72, 0.62);
-      pants.position.y = -0.2;
+      pants.scale.set(1.5, 0.9, 0.62);
+      pants.position.y = -0.26;
       body.add(pants);
 
-      // 翻领（橄榄绿，两片斜置）
+      // 翻领（橄榄绿，两片斜置）—— 补 rotation.x 贴合肩坡，避免悬空穿模
       [-1, 1].forEach(s => {
         const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.03), olive);
         collar.position.set(0.1 * s, 0.36, 0.14);
         collar.rotation.z = -0.5 * s;
+        collar.rotation.x = -0.35;
         body.add(collar);
       });
 
-      // 肩章（金色条 + 橄榄底，肩部两侧）
+      // 肩章（金色条 + 橄榄底，肩部两侧）—— rotation.x 贴合肩坡
       [-1, 1].forEach(s => {
         const epaulet = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.13), olive);
         epaulet.position.set(0.27 * s, 0.3, 0);
+        epaulet.rotation.x = -0.35;
         body.add(epaulet);
         const epauletLine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.13), gold);
         epauletLine.position.set(0.27 * s, 0.328, 0);
+        epauletLine.rotation.x = -0.35;
         body.add(epauletLine);
       });
 
@@ -343,10 +371,10 @@
       leafMesh.position.set(0.2, 0.27, 0.2);
       body.add(leafMesh);
 
-      // 浅色肚皮（制服下摆露出的毛）
+      // 浅色肚皮（制服下摆露出的毛）—— 压扁下移，更像下摆漏出而非椭圆补丁
       const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), furLight);
-      belly.scale.set(0.9, 1.0, 0.4);
-      belly.position.set(0, -0.06, 0.17);
+      belly.scale.set(0.8, 0.75, 0.42);
+      belly.position.set(0, -0.12, 0.17);
       body.add(belly);
 
       root.add(body);
@@ -523,6 +551,28 @@
         );
       });
 
+      // 🔧 P0 覆盖件（袖筒/腿裤）：与 _boneMeshes 同款定位，但 Capsule 原点在几何中心，
+      //   所以 position 用线段中点；scale.y=len 把 length=1 的胶囊拉到骨段长，
+      //   两端的球帽正好盖住关节缝隙。截面随 grow，段长由骨架独立控制。
+      if (this._limbCovers) {
+        this._limbCovers.forEach(mesh => {
+          if (!mesh) return;
+          const [a, b] = mesh.userData.pair;
+          const pa = p[a], pb = p[b];
+          if (!pa || !pb) { mesh.visible = false; return; }
+          const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+          const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (len > maxBone || len < 0.01) { mesh.visible = false; return; }
+          mesh.visible = true;
+          mesh.position.set((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2);
+          mesh.scale.set(grow, len, grow);
+          mesh.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len)
+          );
+        });
+      }
+
       // 🔧 袖肩球：盖住手臂根部 ↔ 制服上沿的缝隙（极端肩宽时手臂根悬空）。
       //   球心放在肩点稍靠躯干中心、略低处（埋进制服），半径 ≈ 手臂圆柱 ×1.6。
       //   正常肩宽时肩点本就在制服内，球被制服遮住 → 外观零影响。
@@ -547,9 +597,10 @@
       // 头 Group 再叠加耳朵/帽子会冲出画面顶部。颈点定位让头稳稳落在肩上。
       if (sl && sr) {
         const neckX = (sl[0] + sr[0]) / 2;
-        // 🔧 方案A：头随骨架尺度等比放大（0.9 × grow）。近距离玩家躯干被放大时，
-        // 头若固定 0.9 就会显得「头小身宽像木架」；远距离 grow=1 仍是定档 0.9，零回归。
-        this._head.scale.setScalar(0.9 * grow);
+        // 🔧 方案A：头随骨架尺度等比放大（0.82 × grow）。近距离玩家躯干被放大时，
+        // 头若固定 0.82 就会显得「头小身宽像木架」；远距离 grow=1 仍是定档 0.82（P2 缩小）。
+        // ⚠️ 与 _buildAvatar 里 head.scale.set(0.82) 同口径，两处必须同步。
+        this._head.scale.setScalar(0.82 * grow);
         // 🔧 头位上移：头 Group 底部落在肩关节上方，肩/上臂根部不被头盖住。
         // 补偿量随 grow 等比放大，头放大后下巴才不会下压盖住肩关节。
         const neckY = Math.max(sl[1], sr[1]) + 0.34 * grow;

@@ -86,6 +86,7 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
         limbX:+a._boneMeshes[0].scale.x.toFixed(3),jointScale:+a._joints.LEFT_SHOULDER.scale.x.toFixed(3),
         bones:a._boneMeshes.length,
         sleeves:(a._sleeves||[]).filter(function(s){return s.visible;}).length,
+        covers:(a._limbCovers||[]).filter(function(s){return s&&s.visible;}).length,
         gap:+(shoulderHalfX-bodyHalf).toFixed(3),
         bodyW:+bodyW.toFixed(2),headW:+headW.toFixed(2),ratio:+(bodyW/headW).toFixed(2)});
     })()`));
@@ -93,16 +94,17 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
     console.log('\n--- ' + c.name + ' ---');
     console.log('  ' + JSON.stringify(info));
     check(c.name + ' 骨骼数=8（内部骨已移除）', info.bones === 8, 'bones=' + info.bones);
+    check(c.name + ' P0袖筒/腿裤覆盖件 6 个启用', info.covers === 6, 'covers=' + info.covers);
     if (c.name === 'far-normal') {
-      check('远距零回归 headScale=0.9', Math.abs(info.headScale - 0.9) < 0.02, 'head=' + info.headScale);
+      check('远距零回归 headScale=0.82（P2 新定档）', Math.abs(info.headScale - 0.82) < 0.02, 'head=' + info.headScale);
       check('远距零回归 四肢=1.0', Math.abs(info.limbX - 1.0) < 0.05, 'limb=' + info.limbX);
-      check('远距 body/head 比≈1.54（定档基准）', Math.abs(info.ratio - 1.54) < 0.15, 'ratio=' + info.ratio);
+      check('远距 body/head 比≈1.69（新定档基准）', Math.abs(info.ratio - 1.69) < 0.15, 'ratio=' + info.ratio);
     } else {
-      check(c.name + ' 头随 grow 放大（>0.9）', info.headScale > 0.9, 'head=' + info.headScale);
-      // near 档极端肩宽会单独撑宽 body.scale.x（兜底盖住肩点），比值略高于 2.2 属预期
-      check(c.name + ' body/head 比受控（≤2.5，原 3.1）', info.ratio <= 2.5, 'ratio=' + info.ratio);
-      // 四肢按 grow 等比放大（grow = headScale/0.9）；body.X 可独立撑宽，不再要求同步
-      const grow = info.headScale / 0.9;
+      check(c.name + ' 头随 grow 放大（>0.82）', info.headScale > 0.82, 'head=' + info.headScale);
+      // 头缩到 0.82 后比值整体上升；near 档还额外撑宽 body.X，2.7 属预期上限
+      check(c.name + ' body/head 比受控（≤2.75，原 3.1）', info.ratio <= 2.75, 'ratio=' + info.ratio);
+      // 四肢按 grow 等比放大（grow = headScale/0.82）；body.X 可独立撑宽，不再要求同步
+      const grow = info.headScale / 0.82;
       check(c.name + ' 四肢与 grow 同步', Math.abs(info.limbX - grow) < 0.08,
         `limb=${info.limbX} vs grow=${grow.toFixed(3)}`);
       check(c.name + ' 躯干盖住肩点（gap≤0）', info.gap <= 0,
