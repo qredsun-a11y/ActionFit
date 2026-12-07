@@ -88,6 +88,10 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
         sleeves:(a._sleeves||[]).filter(function(s){return s.visible;}).length,
         covers:(a._limbCovers||[]).filter(function(s){return s&&s.visible;}).length,
         gap:+(shoulderHalfX-bodyHalf).toFixed(3),
+        headBottom:+new THREE.Box3().setFromObject(a._head).min.y.toFixed(3),
+        bodyTop:+new THREE.Box3().setFromObject(a._body).max.y.toFixed(3),
+        neckGap:+(new THREE.Box3().setFromObject(a._head).min.y -
+                   new THREE.Box3().setFromObject(a._body).max.y).toFixed(3),
         bodyW:+bodyW.toFixed(2),headW:+headW.toFixed(2),ratio:+(bodyW/headW).toFixed(2)});
     })()`));
     results.push(info);
@@ -95,6 +99,11 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
     console.log('  ' + JSON.stringify(info));
     check(c.name + ' 骨骼数=8（内部骨已移除）', info.bones === 8, 'bones=' + info.bones);
     check(c.name + ' P0袖筒/腿裤覆盖件 6 个启用', info.covers === 6, 'covers=' + info.covers);
+    // 头颈衔接：头底与制服顶的间隙必须≈0。旧值 neckY=肩点+0.34×grow 时此间隙达 0.159，
+    // 画面上头像浮在肩膀上方，但原有 27 项判据全绿 —— 补上这条覆盖真实可见量。
+    check(c.name + ' 头颈衔接无空隙（-0.05≤gap≤0.10）',
+      info.neckGap >= -0.05 && info.neckGap <= 0.10,
+      `neckGap=${info.neckGap}（头底 ${info.headBottom} - 制服顶 ${info.bodyTop}）`);
     if (c.name === 'far-normal') {
       check('远距零回归 headScale=0.82（P2 新定档）', Math.abs(info.headScale - 0.82) < 0.02, 'head=' + info.headScale);
       check('远距零回归 四肢=1.0', Math.abs(info.limbX - 1.0) < 0.05, 'limb=' + info.limbX);

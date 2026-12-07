@@ -182,8 +182,9 @@ node tools/qa/replay-detector.cjs --expect=none
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
 | `verify-hit-criterion.cjs` | headless | 命中口径对比：得分变化 vs onAction（吃宝石是否被误报） | pass=8 fail=0 |
 | `verify-pose-link.cjs` | headless | 推理链路自检（假摄像头）：pose.start / 有帧 / onResults 增长 / 无异常 | pass=11 fail=0 |
-| `verify-fixA.cjs` | headless | 方案A 兔子几何四档验证（远距零回归 + 3 档近距 head/四肢随 grow 放大），截图 `.screenshots/.tmp/fixA-*.png` | 17 项 PASS / 0 FAIL |
-| `verify-avatar-merge.cjs` | headless | **静态合批视觉回归 A/B**：量化帽子/头世界包围盒，抓矩阵烘焙导致的部件飞离 | 合批开启时 FAIL 2 项（当前在制改动有回归） |
+| `verify-fixA.cjs` | headless | 方案A 兔子几何四档验证（远距零回归 + 3 档近距 head/四肢随 grow 放大 + **头颈衔接 neckGap**），截图 `.screenshots/.tmp/fixA-*.png` | 31 项 PASS / 0 FAIL |
+| `verify-avatar-merge.cjs` | headless | **静态合批视觉回归 A/B**：量化帽子/头世界包围盒，抓矩阵烘焙导致的部件飞离 | 3 项 PASS / 0 FAIL（合批矩阵已改用局部 `m.matrix`） |
+| `capture-avatar-showcase.cjs` | headless | **全身立绘展示图**：隐藏 HUD/摄像头/2D 层、干净背景、拉近相机，输出 `.screenshots/.tmp/avatar-showcase.png`（gitignored）；同时在 `PREP` 打印 `neckGap/grow` | 耳朵/脚底完整入镜，neckGap≈0.02 |
 | `verify-all-actions-v5.cjs` | 真机 | 八动作全面验证：语音播报 + `onAction` 口径 + 全身入镜硬校验 + 链路活性检查 | pass=8 total=8 |
 | `reload-phone.cjs` | 真机 | 重载真机页面（**含 `Network.clearBrowserCache`**） | CHECK 打印已加载特性 |
 

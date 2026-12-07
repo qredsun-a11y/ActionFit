@@ -601,9 +601,11 @@
         // 头若固定 0.82 就会显得「头小身宽像木架」；远距离 grow=1 仍是定档 0.82（P2 缩小）。
         // ⚠️ 与 _buildAvatar 里 head.scale.set(0.82) 同口径，两处必须同步。
         this._head.scale.setScalar(0.82 * grow);
-        // 🔧 头位上移：头 Group 底部落在肩关节上方，肩/上臂根部不被头盖住。
-        // 补偿量随 grow 等比放大，头放大后下巴才不会下压盖住肩关节。
-        const neckY = Math.max(sl[1], sr[1]) + 0.34 * grow;
+        // 🔧 头位：头 Group 原点放在肩点上方 0.20×grow。头半径 ≈ 0.27×0.95×0.82×grow
+        //   ≈ 0.21×grow，因此头底落在肩点下方 0.01×grow，正好接上制服上衣顶
+        //   （制服顶比肩点低约 0.044×s），消除头颈之间的背景空隙。
+        //   旧值 0.34 会把头底顶到肩点上方 0.13，与制服顶之间留出 0.159 的可见缝隙。
+        const neckY = Math.max(sl[1], sr[1]) + 0.20 * grow;
         const neckZ = ((sl[2] || 0) + (sr[2] || 0)) / 2;
         this._head.position.set(neckX, neckY, neckZ);
         // 头随颈部倾斜（兔子耳朵跟着晃，动作同步更生动）
