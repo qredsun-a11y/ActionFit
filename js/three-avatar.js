@@ -267,17 +267,17 @@
       this._ears = [];
       [-1, 1].forEach(s => {
         const ear = new THREE.Group();
-        // 🔧 黄金耳头比：耳:头(不含耳)=1:1.618。头缩到 0.653 后耳朵同比缩到 0.558，
-        //   需再放大 1.16 倍到 0.645（= 新头高 0.399×1.618），长耳跟随动画更明显。
+        // 🔧 耳朵收起：撤销上一轮 1:1.618 加长（4.87→4.2），并减小静态张角（下条），
+        //   让耳朵贴合头部、不再竖直张开。保留基础长度维持兔子识别度。
         const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), fur);
-        outer.scale.set(0.8, 4.87, 0.6);
+        outer.scale.set(0.8, 4.2, 0.6);
         ear.add(outer);
         const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), earIn);
-        inner.scale.set(0.7, 4.41, 0.45);
+        inner.scale.set(0.7, 3.8, 0.45);
         inner.position.set(0, 0.01, 0.045);
         ear.add(inner);
-        ear.position.set(0.22 * s, 0.48, 0.12);
-        ear.rotation.z = -0.24 * s;
+        ear.position.set(0.19 * s, 0.48, 0.12);
+        ear.rotation.z = -0.12 * s;   // 静态张角 0.24→0.12，耳朵收拢贴头
         ear.userData.side = s;
         head.add(ear);
         this._ears.push(ear);
@@ -455,7 +455,7 @@
      */
     _MAP: {
       SCALE: 3.4, ANCHOR_X: 0.5, ANCHOR_Y: 0.88, GROUND_Y: -0.62,
-      UPPER_X: 0.86,   // 肩/肘/腕：收窄，消除横向超宽躯干
+      UPPER_X: 0.72,   // 肩/肘/腕：再收窄 16%（0.86→0.72），消除肩宽超出正常比例
       LOWER_X: 1.22,   // 髋/膝/踝：放宽，拉开双腿间距
     },
 
@@ -654,13 +654,14 @@
           const ball = this._sleeves[i];
           if (!sh || !hlq || !hrq) { ball.visible = false; return; }
           const hipMidX = (hlq[0] + hrq[0]) / 2;
-          // 球心几乎落在肩点（仅内收 5%），往下压 0.18×grow 埋进制服上沿，
-          // 让球填满「手臂根 ↔ 躯干上沿」的三角空隙。
-          const bx = sh[0] + (hipMidX - sh[0]) * 0.05;
-          const by = sh[1] - 0.22 * grow;
+          // 🔧 袖肩球收小埋进制服：肩点内收 UPPER_X=0.72 后，原 1.7 倍球会从制服
+          //   侧面露出成「泡芙袖」。缩到 1.15 倍并再下压 0.28×grow，正常肩宽完全藏住，
+          //   极端肩宽仍够填手臂根缝隙。
+          const bx = sh[0] + (hipMidX - sh[0]) * 0.12;
+          const by = sh[1] - 0.28 * grow;
           ball.visible = true;
           ball.position.set(bx, by, sh[2] || 0);
-          ball.scale.setScalar(grow * 1.7);
+          ball.scale.setScalar(grow * 1.15);
         });
       }
 
@@ -686,7 +687,8 @@
         if (this._ears) {
           this._ears.forEach((ear, i) => {
             const side = ear.userData.side || (i === 0 ? -1 : 1);
-            ear.rotation.z = -0.20 * side - tilt * 0.5;
+            // 耳朵收起：基础张角 0.20→0.08（贴头），跟随倾斜幅度不变
+            ear.rotation.z = -0.08 * side - tilt * 0.5;
           });
         }
       }

@@ -97,6 +97,8 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
         bodyTop:+new THREE.Box3().setFromObject(a._body).max.y.toFixed(3),
         neckGap:+(new THREE.Box3().setFromObject(a._head).min.y -
                    new THREE.Box3().setFromObject(a._body).max.y).toFixed(3),
+        // 耳朵收起：基础张角（度），收拢后应 ≤10°（旧值 0.20rad≈11.5° 偏张开）
+        earAngle:+(Math.abs(a._ears[0].rotation.z)*180/Math.PI).toFixed(1),
         bodyW:+bodyW.toFixed(2),headW:+headW.toFixed(2),ratio:+(bodyW/headW).toFixed(2)});
     })()`));
     results.push(info);
@@ -106,6 +108,8 @@ const SHOT_DIR = path.join(ROOT, '.screenshots', '.tmp');
     // 黄金比例：新增 2 个前臂短袖（近肘 45%），覆盖件 6→8
     check(c.name + ' 袖筒/前臂短袖/腿裤覆盖件 8 个启用', info.covers === 8, 'covers=' + info.covers);
     check(c.name + ' 前臂短袖 frac=0.45（2 个，露毛手腕）', info.fracTags === 2, 'fracTags=' + info.fracTags);
+    // 耳朵收起：基础张角 ≤10°（贴合头部，不再竖直张开）
+    check(c.name + ' 耳朵收拢（张角≤10°）', info.earAngle <= 10, 'angle=' + info.earAngle + '°');
     // 头颈衔接：头底与制服顶的间隙必须≈0。旧值 neckY=肩点+0.34×grow 时此间隙达 0.159，
     // 画面上头像浮在肩膀上方，但原有 27 项判据全绿 —— 补上这条覆盖真实可见量。
     check(c.name + ' 头颈衔接无空隙（-0.05≤gap≤0.10）',
