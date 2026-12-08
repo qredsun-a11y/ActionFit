@@ -81,7 +81,7 @@
         this._renderer.setClearColor(0x000000, 0);
         this._scene = new THREE.Scene();
         this._camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-        // 初值；竖屏黄金构图由 resize() 覆盖（z=6.41 / lookAt y=1.38）
+        // 初值；竖屏黄金构图由 resize() 覆盖（z=5.92 / lookAt y=1.32）
         this._camera.position.set(0, 0.2, 6.2);
         this._camera.lookAt(0, 0.1, 0);
 
@@ -276,8 +276,9 @@
         inner.scale.set(0.7, 3.8, 0.45);
         inner.position.set(0, 0.01, 0.045);
         ear.add(inner);
-        ear.position.set(0.19 * s, 0.48, 0.12);
-        ear.rotation.z = -0.12 * s;   // 静态张角 0.24→0.12，耳朵收拢贴头
+        ear.position.set(0.17 * s, 0.38, 0.12);
+        // 🔧 耳朵收起：向两侧倒下贴头（张角 0.12→0.95rad≈54°），不再竖直冲天。
+        ear.rotation.z = -0.95 * s;
         ear.userData.side = s;
         head.add(ear);
         this._ears.push(ear);
@@ -687,8 +688,8 @@
         if (this._ears) {
           this._ears.forEach((ear, i) => {
             const side = ear.userData.side || (i === 0 ? -1 : 1);
-            // 耳朵收起：基础张角 0.20→0.08（贴头），跟随倾斜幅度不变
-            ear.rotation.z = -0.08 * side - tilt * 0.5;
+            // 耳朵收起：向两侧倒下贴头（张角 0.95rad≈54°），跟随倾斜幅度不变
+            ear.rotation.z = -0.95 * side - tilt * 0.5;
           });
         }
       }
@@ -769,18 +770,18 @@
       this._renderer.setSize(w, h, false);
       this._camera.aspect = w / h;
       // 🔧 黄金构图（竖屏）：角色总高占屏 0.618、腰线对齐自上而下 0.618 分割线。
-      //   实测 .stage 522×856、fov42°、头身比调整后角色世界高 2.889：
-      //     z = charH/(2·tan(fov/2)·0.618) ≈ 6.09（原 7.6 太远，角色仅占 0.52）
-      //     lookAt y ≈ 1.35（原 0.1 太低，腰线在 0.372 偏上）
-      //   结果：头顶 ~0.36 / 腰 ~0.618 / 脚底 ~0.98。
+      //   实测 .stage 522×856、fov42°、耳朵收起后角色世界高 2.704：
+      //     z=5.92 / lookAt y=1.32 → 占屏 0.594 / 腰 0.614 / 脚底 0.996。
+      //   ⚠️ 耳朵倒下后角色变矮，严格 0.618 会让脚底到 1.017（裁脚）；
+      //      取 0.594 保脚完整入镜——「不裁切」优先于目标占比值。
       //   横屏维持原值 6.2，避免破坏宽屏构图。
       const aspect = w / h;
       const portrait = aspect < 0.8;
       this._portrait = portrait;
-      this._camBaseZ = portrait ? 6.09 : 6.2;
-      this._camLookY = portrait ? 1.35 : 0.1;
+      this._camBaseZ = portrait ? 5.92 : 6.2;
+      this._camLookY = portrait ? 1.32 : 0.1;
       this._camera.position.z = this._camBaseZ;
-      this._camera.position.y = portrait ? 1.35 : 0.2;
+      this._camera.position.y = this._camLookY;
       this._camera.lookAt(0, this._camLookY, 0);
       this._camera.updateProjectionMatrix();
     },

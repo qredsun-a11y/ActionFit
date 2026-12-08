@@ -182,7 +182,7 @@ node tools/qa/replay-detector.cjs --expect=none
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
 | `verify-hit-criterion.cjs` | headless | 命中口径对比：得分变化 vs onAction（吃宝石是否被误报） | pass=8 fail=0 |
 | `verify-pose-link.cjs` | headless | 推理链路自检（假摄像头）：pose.start / 有帧 / onResults 增长 / 无异常 | pass=11 fail=0 |
-| `verify-fixA.cjs` | headless | 兔子几何四档验证（远距零回归 + 3 档近距 head/四肢随 grow 放大 + **头颈衔接 neckGap** + **黄金比例 body/head 比** + **前臂短袖 frac** + **黄金头身比 0.653 定档** + **耳朵收拢张角≤10°**），截图 `.screenshots/.tmp/fixA-*.png`（游戏内真实构图） | 39 项 PASS / 0 FAIL |
+| `verify-fixA.cjs` | headless | 兔子几何四档验证（远距零回归 + 3 档近距 head/四肢随 grow 放大 + **头颈衔接 neckGap** + **黄金比例 body/head 比** + **前臂短袖 frac** + **黄金头身比 0.653 定档** + **耳朵倒伏收起张角≥45°**），截图 `.screenshots/.tmp/fixA-*.png`（游戏内真实构图） | 39 项 PASS / 0 FAIL |
 | `verify-avatar-merge.cjs` | headless | **静态合批视觉回归 A/B**：量化帽子/头世界包围盒，抓矩阵烘焙导致的部件飞离 | 3 项 PASS / 0 FAIL（合批矩阵已改用局部 `m.matrix`） |
 | `capture-avatar-showcase.cjs` | headless | **全身立绘展示图**：隐藏 HUD/摄像头/2D 层、干净背景、拉近相机，输出 `.screenshots/.tmp/avatar-showcase.png`（gitignored）；同时在 `PREP` 打印 `neckGap/grow` | 耳朵/脚底完整入镜，neckGap≈0.02 |
 | `verify-all-actions-v5.cjs` | 真机 | 八动作全面验证：语音播报 + `onAction` 口径 + 全身入镜硬校验 + 链路活性检查 | pass=8 total=8 |
