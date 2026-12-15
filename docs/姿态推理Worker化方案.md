@@ -73,14 +73,15 @@ video 帧
   │ createImageBitmap(video) <2ms
   ├─ postMessage(bitmap, [bitmap]) ──> 收 ImageBitmap
   │                                     detectForVideo(bitmap, ts) ~71ms（已隔离）
-  │ <──── postMessage(people) ────────  回传多人关键点（已镜像 x:1-x）
+  │ <──── postMessage(people) ────────  回传多人关键点（原始坐标）
   │
+  ├─ 镜像 x:1-x          （留主线程，在 _onResults 内）
   ├─ PlayerLock.pick()   （留主线程）
   ├─ detector.feed()     （留主线程）
   └─ 渲染 / UI           （不再被阻塞）
 ```
 
-**边界原则**：Worker 做推理 + 镜像（`x:1-x`），回传多人关键点数组。镜像放在 Worker 内是为了与现有 `TasksPoseAdapter._onResults()` 接口一致（它收到的就是镜像后坐标），主线程接入时识别链路零改动。多人锁定、动作检测、奖励点判定全部留在主线程。
+**边界原则**：Worker 只做推理，回传**原始坐标**。镜像 `x:1-x` 必须留在主线程——现有 `TasksPoseAdapter._onResults()` 接收的是 `detectForVideo` 原始结果、并在内部做镜像；若 Worker 也镜像会造成双重镜像、左右反转。Worker 回传原始坐标可让 `_onResults` 零改动接入。多人锁定、动作检测、奖励点判定同样留在主线程。
 
 **背压位置**：同步 `detectForVideo` 执行期间 Worker 事件循环被占住，后续 FRAME 消息排队、onmessage 看不到它们。因此「只处理最新帧」由**主线程侧**实现（空闲才送帧 + 送帧时取最新 video 帧），Worker 收到一帧处理一帧。
 
@@ -146,7 +147,7 @@ A/B 分组：
 
 ## 五、落地顺序
 
-1. ~~把 probe 升级成正式 `pose-worker.js`~~ **已完成**：`js/pose-worker.js` 就绪（统一消息协议 `seq` 配对、镜像内聚、真实时间戳、`inferMs` 观测、bitmap 用完即释放）。背压由主线程侧实现，见第三节。
+1. ~~把 probe 升级成正式 `pose-worker.js`~~ **已完成**：`js/pose-worker.js` 就绪（统一消息协议 `seq` 配对、原始坐标回传、真实时间戳、`inferMs` 观测、bitmap 用完即释放）。背压由主线程侧实现，见第三节。
 2. `TasksPoseAdapter` 加 `useWorker` 分支 + `getPerfStatus()`，**同步路径原样保留**。
 3. 真机 A/B：`?multi=1` vs `?multi=1&worker=1`，对比识别命中率与帧节奏稳定性；重点验证走/跑步频判定未受跳帧影响。
 4. 达标后把默认值翻成开；旧同步路径继续留作回退，不删除。
@@ -167,7 +168,7 @@ A/B 分组：
 
 | 文件 | 角色 |
 |---|---|
-| `js/pose-worker.js` | 正式 Worker（classic），已就绪待接入；统一协议、镜像内聚、观测完备 |
+| `js/pose-worker.js` | 正式 Worker（classic），已就绪待接入；统一协议、原始坐标回传、观测完备 |
 | `js/pose-worker-probe.js` | 验证用最小 Worker，已验证 PASS（保留作回归基线） |
 | `js/tasks-pose-adapter.js` | 待改：加 `useWorker` 分支、`getPerfStatus()`、同步路径保留 |
 | `js/main.js` | 待改：`init()` 加开关，构造 adapter 时传 `useWorker` |

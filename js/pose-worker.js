@@ -2,11 +2,12 @@
  * pose-worker.js —— 姿态推理 Worker（正式版，classic Worker）
  * ============================================================
  * 职责单一：加载 Tasks Vision PoseLandmarker，接收主线程送来的 ImageBitmap，
- * 同步推理后把「多人关键点数组（已镜像 x:1-x）」回传主线程。不做主角锁定、
+ * 同步推理后把「多人关键点原始数组」回传主线程。不做主角锁定、不做镜像、
  * 不做动作检测——这些全部留在主线程，保证识别链路不变。
  *
- * 镜像在 Worker 内完成，是为了与现有 TasksPoseAdapter._onResults() 接口一致
- * （它收到的就是镜像后的坐标），主线程接入时识别链路零改动。
+ * 不镜像：现有 TasksPoseAdapter._onResults() 接收原始 detectForVideo 结果，
+ * 并在内部做 x:1-x 镜像。Worker 回传原始坐标，接入时 _onResults 零改动，
+ * 避免双重镜像导致左右反转。
  *
  * 为什么 classic Worker（不带 type:module）：
  *   - vision_bundle.js 是 IIFE，importScripts 后挂全局 Vision。
@@ -21,7 +22,7 @@
  *   Worker → 主线程:
  *     { type:'READY', delegate:'GPU'|'CPU', numPoses }
  *     { type:'RESULT', seq, ts, people:[[{x,y,z,visibility}×33],...], inferMs }
- *       （people 内坐标已镜像 x:1-x，与主线程 _onResults 输入一致）
+ *       （people 为原始坐标，与 detectForVideo 的 landmarks 一致；镜像由主线程做）
  *     { type:'ERROR', stage, seq?, message }
  *     { type:'CLOSED' }
  *
@@ -88,9 +89,9 @@ self.onmessage = async function (e) {
         const inferMs = performance.now() - t0;
         // Tasks Vision 1.4.x：多人字段为 landmarks；兼容旧版 poseLandmarks。
         const raw = result && (result.landmarks || result.poseLandmarks);
-        // 与 TasksPoseAdapter._onResults 一致：镜像 x（用户左右直觉），再回传。
+        // 原始坐标回传：镜像由主线程 _onResults 完成，避免双重镜像左右反转。
         const people = (raw && raw.length)
-          ? raw.map(pose => pose.map(p => ({ x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility })))
+          ? raw.map(pose => pose.map(p => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility })))
           : [];
         self.postMessage({
           type: 'RESULT',
