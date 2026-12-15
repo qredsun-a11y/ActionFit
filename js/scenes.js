@@ -103,10 +103,14 @@
     if (isRaise) _raiseSparkles(ctx, w, h, t);
 
     // 7. 跑道（透视梯形，随地平线偏移）
-    ctx.save();
-    ctx.translate(0, horizonShift);
-    _runway(ctx, w, h, level);
-    ctx.restore();
+    // 新玩法（原地触碰点位）不再需要向前延伸的跑道，仅在 opt.showRunway 时绘制；
+    // 旧玩法（轨道前进拾取）回退时仍保留。默认关闭。
+    if (opt.showRunway) {
+      ctx.save();
+      ctx.translate(0, horizonShift);
+      _runway(ctx, w, h, level);
+      ctx.restore();
+    }
 
     // 8. 装饰（视差速度随运动）
     _sideDecor(ctx, w, h, level, (opt.scrollX || 0) * speedMul);

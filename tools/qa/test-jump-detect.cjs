@@ -4,9 +4,11 @@
  *
  * 跳跃模型：髋部 y 在起跳→顶点→落地过程中先变小（升高）再变大（回落），
  * 叠加肩/膝/踝的同向位移，模拟一个完整跳跃周期。
- * 关键点：跳跃周期长度随真实帧率变化（手机 13~25fps），旧实现用 10 帧固定
- * 偏移窗口在 15~25fps 下只覆盖 0.4~0.67s，装不下完整周期 → 必须改成
- * 「髋部极值追踪 + 时间锁存」，本测试用不同周期长度验证这一点。
+ * 关键点：跳跃周期长度随真实帧率变化（手机 13~25fps），本测试用不同周期长度
+ * 覆盖 13~25fps。判定实现 2026-12-16 重做为「滑动窗口谷点检测」：带时间戳髋部
+ * 序列找局部谷点(顶点)，谷前有上升、谷后有回落、时间冷却防重复；连续跳时每跳
+ * 各自成谷互不干扰（旧的「单顶点锁定+帧冷却」在连续跳时会卡死）。阈值 jumpRise
+ * 从 0.20 降到 0.12，故小幅度下限用例用 0.10。
  */
 const fs = require('fs');
 const path = require('path');
@@ -78,7 +80,8 @@ const CASES = [
   { name: 'jump-20fps/0.7s周期', fps: 20, cycleS: 0.7, expect: 'jump' },
   { name: 'jump-25fps/0.6s周期', fps: 25, cycleS: 0.6, expect: 'jump' },
   { name: 'jump-慢跳(1.1s周期)', fps: 15, cycleS: 1.1, expect: 'jump' },
-  { name: 'jump-小幅度(0.15躯干高,低于阈值→不算跳)', fps: 15, cycleS: 0.9, amp: TORSO_H * 0.15, expect: 'none' },
+  // 🔧 2026-12-16 状态机重做后阈值 jumpRise=0.12（原0.20）：下限小幅度用例 0.15→0.10
+  { name: 'jump-小幅度(0.10躯干高,低于阈值0.12→不算跳)', fps: 15, cycleS: 0.9, amp: TORSO_H * 0.10, expect: 'none' },
   { name: 'jump-刚过阈值(0.25躯干高)', fps: 15, cycleS: 0.9, amp: TORSO_H * 0.25, expect: 'jump' },
   { name: 'jump-大跳(0.8躯干高)', fps: 15, cycleS: 0.9, amp: TORSO_H * 0.8, expect: 'jump' },
   { name: '不跳(应none)', fps: 15, cycleS: 0, expect: 'none' },

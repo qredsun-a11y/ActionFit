@@ -38,7 +38,7 @@ const sleep = boot.sleep;
   const act = await ev(`(function(){
     var A = window.MF && window.MF.Actions;
     if (!A) return null;
-    var need = ['walk','run','jump','squat','armstretch','leftrase','rightraise','bothraise'];
+    var need = ['walk','run','jump','squat','armstretch','leftraise','rightraise','bothraise'];
     var miss = [], bad = [];
     need.forEach(function(id){
       var a = A.MAP[id];

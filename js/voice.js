@@ -152,6 +152,41 @@
       this.speak('注意！撞到了', { priority: 'high', pitch: 0.8 });
     },
 
+    /** 新玩法：触碰奖励点（里程碑式播报，避免频繁吵闹） */
+    pointHit(combo) {
+      if (combo === 1) {
+        this.speak('命中！', { rate: 1.3, pitch: 1.2 });
+      } else if (combo === 3) {
+        this.speak('漂亮，三连击！', { rate: 1.25, pitch: 1.2 });
+      } else if (combo === 6) {
+        this.speak('完美，六连击！', { rate: 1.3, pitch: 1.25 });
+      } else if (combo >= 9 && combo % 3 === 0) {
+        this.speak(`${combo}连击，太强了！`, { rate: 1.3, pitch: 1.25 });
+      }
+    },
+
+    /** 新玩法：当前阶段长时间未命中 */
+    pointMiss(action, hint) {
+      this.speak(hint || '碰到发光的点', { rate: 1.05, pitch: 0.95 });
+    },
+
+    /** 新玩法：碰到了非当前点位 */
+    wrongPoint() {
+      this.speak('注意看发光的点', { rate: 1.0, pitch: 0.95 });
+    },
+
+    /** 新玩法：阶段结束播报 */
+    phaseResult(stats) {
+      if (!stats || !stats.expected) return;
+      if (stats.perfect) {
+        this.speak('全中！太棒了！', { rate: 1.25, pitch: 1.2, priority: 'high' });
+      } else if (!stats.hits) {
+        this.speak('这一段没拿到奖励，继续加油', { rate: 1.0, pitch: 0.9 });
+      } else {
+        this.speak(`这一段拿到 ${stats.hits} 次奖励`, { rate: 1.1 });
+      }
+    },
+
     /** 收集宝石 */
     gem() {
       // 不播报（太频繁），保留给音效

@@ -30,6 +30,67 @@
   for (const id of MF.Actions.LIST) ACTION_LABEL[id] = MF.Actions.label(id);
 
   // ==========================================================
+  // 识别标准（阈值表 THRESH）—— 唯一权威定义，全部按躯干高 torsoH 归一化，
+  // 适配不同身高/站距。调灵敏度只改这里。
+  //
+  // 数据依据：
+  //   · 走/跑：真机三轮实测（tools/qa/test-gait-detect.cjs 的 W/R 数组）
+  //       步频 flipHz   walk ≤1.91 / run ≥2.22   → 分界 2.05（主判据，跨轮次稳定）
+  //       抬腿 liftNorm walk ≤0.172 / run ≥0.208 → 兜底阈值 0.28（该特征跨轮次波动 3~5 倍
+  //                                                  只作辅助；刻意取高值，防「原地走」高抬腿
+  //                                                  被误判成跑 —— 走误判成跑对关卡计分伤害更大）
+  //   · 跳：合成骨架边界验证（tools/qa/test-jump-detect.cjs，幅度 0.15 不跳 / 0.25 跳 → 取 0.20）
+  //   · 蹲/上举/伸展：几何经验值（暂无实测采集，后续可补真机数据再定标）
+  // ==========================================================
+  const THRESH = {
+    debounceMs: 300,               // 防抖：动作稳定这么久才回调 onAction
+    // 走 / 跑
+    gaitRunFlipHz: 2.05,           // 步频分界：≥此值视为「快」（→跑）
+    // 🔧 真机A/B再定标（2026-12-15 23:59）：0.28→0.33。
+    //   单人A(异步send,frameHz~12.4)走路抬腿lift归一化中位0.203、p99=0.317，
+    //   有31/219帧冲过0.28被「高抬腿兜底」误判成跑；多人B(frameHz~8.6)同动作
+    //   lift仅0.153，不误判。根因是A采样节奏把抬腿尖峰采得更满，非识别能力差。
+    //   实测走/跑步频分布有干净空档(walk最高1.401/run最低2.209)，跑步232帧
+    //   步频全部≥2.05、无一依赖lift兜底 → 抬lift阈值到0.33对跑零风险，
+    //   同时完整包住走的最高抬腿0.320。四组数据模拟走/跑均回到100%。
+    gaitHighLift: 0.33,            // 高抬腿兜底：≥此值视为「跑」（仅辅助，见上方注释）
+    gaitStepMinLift: 0.025,        // 判定「在踏步」的最小窗口平均抬腿（×torsoH）
+    gaitStepMaxFlipAgeMs: 1600,    // 最近一次交替翻转距今上限（超此视为未踏步）
+    gaitWinMs: 3000,               // 步态统计窗口（覆盖 ≥3 个步频周期）
+    gaitMinSpanS: 1.5,             // 窗口最小覆盖时长才判别（避免填充期误判）
+    gaitMinFrames: 12,             // 窗口最少样本数才判别
+    gaitDeadband: 0.06,            // 左右踝翻转死区（×torsoH，抑制抖动误计频）
+    flipIntervalMinS: 0.12,        // 合法相邻翻转间隔下限（秒）
+    flipIntervalMaxS: 2.5,         // 合法相邻翻转间隔上限（秒）
+    // 蹲
+    squatHipDrop: 0.35,            // 髋相对基线下移（×torsoH）
+    // 上举（单/双臂共用）
+    // 🔧 真机定标（2026-12-15）：原 0.15 太严、0.08 仍漏判。真机实测斜上举
+    //    （腕比肩高约 0.018，torsoH≈0.34 → 比例约 0.05），0.08 需抬起 0.027 够不到。
+    //    降到 0.04（需 0.0136）留余量；配合"腕高于肘"条件防手搭肩上误判。
+    raiseWristAboveShoulder: 0.04, // 手腕高于肩中点（×torsoH）+ 腕高于肘
+    // 手臂水平伸展
+    // 🔧 真机定标（2026-12-16）：0.18→0.25（回到原值）。锁目标后采样223帧命中仅60.5%，
+    //   漏判88帧全部 dyMin≥0.181(手比肩低0.18~0.24躯干高)、dxMax全>0.30(横向够开)。
+    //   真人"水平伸展"实际略低于肩，0.18偏严。放宽到0.25模拟命中100%。
+    //   安全性：漏判帧dxMax≈1.4(远超xMin0.30)，腕离肩极远，不会被上举/其他动作误判；
+    //   上举判定在伸展之前且要求腕在肩上方，0.25的y容差不会让上举串成伸展。
+    stretchShoulderYTol: 0.25,     // 手腕与肩同高容差（×torsoH）
+    stretchArmXMin: 0.30,          // 手腕横向离躯干最小距离（×torsoH）
+    // 跳
+    // 🔧 状态机重做（2026-12-16）：旧「单顶点锁定+帧冷却」在连续跳时卡死——
+    //   人未落回起跳高度就再起跳，_hipDescent=true 卡住、drop攒不起来(实测漏判帧
+    //   drop全0、rise累积到0.817跨了好几跳)，命中率调阈值也只到65%封顶。
+    //   改为「滑动窗口谷点检测」：维护带时间戳髋部序列，找局部谷(顶点)，要求谷前
+    //   有上升、谷后有回落，用时间冷却防重复。连续跳时每跳各成一个谷、互不干扰。
+    jumpRise: 0.12,                // 谷点前上升幅度（×torsoH）
+    jumpDrop: 0.08,                // 谷点后回落幅度（×torsoH）
+    jumpWindowMs: 1200,            // 髋部序列窗口时长（覆盖≥1个完整跳周期）
+    jumpCooldownMs: 700,           // 两次触发最小间隔（≈一跳周期，防同一跳重复触发）
+    jumpHoldMs: 700,               // 命中后状态锁存时长（保证防抖能攒满300ms）
+  };
+
+  // ==========================================================
   // 工具函数
   // ==========================================================
   function dist(a, b) {
@@ -49,36 +110,32 @@
       this.alpha = 0.6;
       this.currentAction = ACTION.NONE;
       this.actionStableSince = null; // 当前动作首次识别到的时间戳（null=未开始计时）
-      this.stableThresholdMs = 300; // 防抖：稳定 300ms 才确认
+      this.stableThresholdMs = THRESH.debounceMs; // 防抖：稳定这么久才确认
       this.onAction = null; // 回调 (actionType, confidence, duration)
       this.onBaselineReady = null;
       // 🔧 目标动作限定：设置后只判该动作（返回 target 或 NONE），
-      // 避免 8 种动作级联抢占导致 leftrase/rightraise 吞掉其他动作。
+      // 避免 8 种动作级联抢占导致 leftraise/rightraise 吞掉其他动作。
       // 不设置（null）时保持全量识别，兼容其他场景。
       this.targetAction = null;
 
       // 历史缓冲用于跑步/跳跃等时间序列分析
       this._hipYHistory = []; // 骨盆 y 的最近 10 帧
-      this._jumpCooldown = 0;
+      this._hipSeries = [];   // 🔧 跳跃谷点检测：带时间戳髋部序列 [{t,y}]（窗口 jumpWindowMs）
+      this._lastJumpFireT = -Infinity; // 🔧 上次跳跃触发时间（时间冷却用）
       this._runCounter = 0;
       this._walkCounter = 0;
       this._lastAnkleLiftL = 0;
       this._lastAnkleLiftR = 0;
 
       // 🔧 步态分析（走/跑区分）
-      // 🔴 两轮真机采集（8 段 × 12s，2026-12-05）标定结论：
-      //   抬腿幅度 avgLiftNorm（归一化到躯干高）：
-      //     walk 0.031 / 0.079 / 0.091 / 0.102      run 0.208 / 0.275 / 0.346 / 0.499
-      //     → 两轮一致分离，阈值 0.15 两侧余量约 ±0.05
-      //   节奏 flipHz（左右踝交替翻转频率）：
-      //     walk ≤1.91   run ≥2.22 → 阈值 2.05，但受帧率量化影响（13fps 时时间戳分辨率
-      //     77ms），只能作辅助确认，不能单独当主判据。
-      //   髋部方差 hipVarNorm：与原阈值量级差 30 倍，恒不命中，已弃用。
+      // 真机三轮实测标定（阈值见 THRESH 表）：步频 flipHz 跨轮次稳定
+      // （walk ≤1.91 / run ≥2.22）作**主判据**；抬腿 avgLiftNorm 跨轮次波动 3~5 倍
+      // （walk ≤0.172 / run ≥0.208）只作**辅助兜底**。髋部方差 hipVarNorm 已弃用。
       this._gaitSamples = [];   // {t, l, r} 步态窗口样本（最近 _gaitWinMs 内）
       this._flipTimes = [];     // 左右踝交替翻转的时间戳
       this._flipIntervals = []; // 相邻翻转的时间间隔（秒），用于中位数估步频
       this._flipSign = 0;       // 当前交替方向（+1 左高 / -1 右高 / 0 未定）
-      this._gaitWinMs = 3000;   // 步态统计窗口（3s：覆盖 ≥3 个步频周期，抬腿均值更稳）
+      this._gaitWinMs = THRESH.gaitWinMs;   // 步态统计窗口（3s：覆盖 ≥3 个步频周期，抬腿均值更稳）
       this._lastGait = null;    // 最近一次步态特征快照（调试/观测台用）
 
       // 帧时间
@@ -92,13 +149,11 @@
       this.currentAction = ACTION.NONE;
       this.actionStableSince = null;
       this._hipYHistory.length = 0;
-      this._jumpCooldown = 0;
+      this._hipSeries.length = 0;      // 🔧 跳跃序列清空
+      this._lastJumpFireT = -Infinity;
       this._runCounter = 0;
       this._walkCounter = 0;
       this._calibStreak = 0;   // 🔧 连续稳定帧计数（基线校准用）
-      this._hipPeakY = null;   // 🔧 跳跃极值追踪（顶点 y，最小值）
-      this._hipRiseFrom = 0;   // 🔧 起跳前的髋部 y
-      this._hipDescent = false;// 🔧 是否已进入回落态（顶点锁定标志）
       this._jumpHoldUntil = 0; // 🔧 跳跃状态锁存截止时间
       // 🔧 步态状态一并清空，避免上一次动作的抬腿/翻转特征污染下一次判定
       this._gaitSamples.length = 0;
@@ -127,6 +182,9 @@
       this._flipIntervals.length = 0;
       this._flipSign = 0;
       this._lastGait = null;
+      // 🔧 跳跃序列一并清空，避免切换目标时残留髋部谷点触发新目标误判
+      this._hipSeries.length = 0;
+      this._lastJumpFireT = -Infinity;
     }
 
     /** 每帧喂入 landmarks（镜像后的 {x,y,z,visibility}[]） */
@@ -251,48 +309,41 @@
       // ===== 时间序列状态：无条件更新（与 target 无关）=====
       this._hipYHistory.push(midHipY);
       if (this._hipYHistory.length > 10) this._hipYHistory.shift();
-      if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
 
-      // 跳跃检测（无论是否目标都消耗冷却，保持状态一致）
-      // 🔧 重写（2026-12-05 真机八动作验证发现，jump 从未真机命中过）：
-      // 原实现有两重致命问题：
-      //  ① 用 _hipYHistory 固定偏移 [0]/[3]/[5] 算 rise/fall，要求跳跃顶点恰好落在
-      //     index3，概率极低；且 10 帧窗口在手机 15~25fps 下仅覆盖 0.4~0.67s，
-      //     装不下一个完整跳跃周期（起跳→顶点→落地约 0.6~1.0s）。
-      //  ② jumpFired 是单帧脉冲，而 onAction 要求动作连续稳定 300ms 才触发 ——
-      //     脉冲下一帧即回落 NONE，currentAction 被重置，duration 永远攒不满 → 恒不命中。
-      // 改为「髋部极值追踪 + 时间锁存」：顶点位置任意可判定，且跳跃状态保持一段时间，
-      // 让防抖能攒够 300ms。
-      // 🔧 再修（2026-12-05 headless 合成测试暴露）：
-      //   顶点后第一帧的回落量通常很小（人还在最高点附近），此时若直接重置峰值，
-      //   后续帧就再也累积不出落差 → 跳跃永远不触发（与旧实现「窗口太短」同一病根）。
-      //   改为「顶点锁定 + 回落量跨帧累积」：进入回落态后顶点保持不动，
-      //   直到落差满足阈值（触发跳跃）或髋部回到起跳前高度（判定为非跳跃，重置追踪）。
+      // 跳跃检测（重做 2026-12-16：滑动窗口谷点检测）
+      // 旧「单顶点锁定 + 帧冷却」在连续跳时卡死：人未落回起跳高度就再起跳，
+      // _hipDescent=true 一直不复位 → dropAmt 攒不起来（真机漏判帧 drop 全 0、
+      // rise 跨多跳累积到 0.817）。调阈值只到 65% 封顶。
+      // 新法：维护带时间戳髋部序列，找「局部谷点」(顶点)——谷前有上升、谷后有回落，
+      // 且距上次触发超过时间冷却。连续跳时每跳各自成一个谷、互不干扰。
+      this._hipSeries.push({ t: ts, y: midHipY });
+      while (this._hipSeries.length && ts - this._hipSeries[0].t > THRESH.jumpWindowMs) {
+        this._hipSeries.shift();
+      }
       let jumpFired = false;
-      if (this._jumpCooldown > 0) this._jumpCooldown -= 1;
-      if (this._hipPeakY == null) {
-        this._hipPeakY = midHipY;
-        this._hipRiseFrom = midHipY;
-        this._hipDescent = false;
-      } else if (!this._hipDescent && midHipY < this._hipPeakY) {
-        // 仍在上升（y 越小 = 位置越高）：更新顶点
-        this._hipPeakY = midHipY;
-      } else {
-        // 已过顶点，正在回落：顶点锁定，落差跨帧累积
-        if (!this._hipDescent) this._hipDescent = true;
-        const riseAmt = this._hipRiseFrom - this._hipPeakY;  // 上升幅度（正）
-        const dropAmt = midHipY - this._hipPeakY;           // 回落幅度（正）
-        if (riseAmt > torsoH * 0.2 && dropAmt > torsoH * 0.15 && this._jumpCooldown === 0) {
-          this._jumpCooldown = 15;
-          this._jumpHoldUntil = ts + 700;   // 跳跃状态保持 700ms
-          jumpFired = true;
-          this._hipPeakY = midHipY; this._hipRiseFrom = midHipY; this._hipDescent = false;
-        } else if (midHipY >= this._hipRiseFrom - torsoH * 0.05) {
-          // 已回到起跳前高度 → 本次不是跳跃（或已落地），重置追踪
-          this._hipPeakY = midHipY; this._hipRiseFrom = midHipY; this._hipDescent = false;
+      const S = this._hipSeries;
+      if (S.length >= 5 && ts - this._lastJumpFireT >= THRESH.jumpCooldownMs) {
+        // 找最近的、已完整成形的谷点：y 比左右邻居都低，且谷后有足够回落帧
+        for (let i = S.length - 2; i >= 1; i--) {
+          const gy = S[i].y;
+          if (gy > S[i - 1].y || gy > S[i + 1].y) continue;   // 非谷点（允许平台：用 > 而非 >=）
+          // 谷点不能太老（防止窗口里很早前的谷被反复用）
+          if (ts - S[i].t > THRESH.jumpWindowMs * 0.7) continue;
+          // 谷前最高（起跳前低点）：谷之前所有样本里 y 的最大值
+          let preMax = gy;
+          for (let j = 0; j < i; j++) if (S[j].y > preMax) preMax = S[j].y;
+          // 谷后最高（落地）：谷之后所有样本里 y 的最大值
+          let postMax = gy;
+          for (let j = i + 1; j < S.length; j++) if (S[j].y > postMax) postMax = S[j].y;
+          const rise = preMax - gy, drop = postMax - gy;
+          if (rise > torsoH * THRESH.jumpRise && drop > torsoH * THRESH.jumpDrop) {
+            this._lastJumpFireT = S[i].t;                    // 用谷点时刻做冷却基准
+            this._jumpHoldUntil = ts + THRESH.jumpHoldMs;    // 锁存保证防抖攒满 300ms
+            jumpFired = true;
+            break;
+          }
         }
       }
-      // 时间锁存：起跳后的一段时间内持续判定为 jump，保证防抖能攒够 300ms
       const jumpActive = jumpFired || (this._jumpHoldUntil != null && ts < this._jumpHoldUntil);
 
 
@@ -316,22 +367,29 @@
       // 1. 蹲
       if (want(ACTION.SQUAT)) {
         const hipDrop = midHipY - b.hipY; // >0 表示髋下移 → 蹲
-        if (hipDrop > torsoH * 0.35) return ACTION.SQUAT;
+        if (hipDrop > torsoH * THRESH.squatHipDrop) return ACTION.SQUAT;
       }
 
       // 2. 上举（仅在目标是上举类时判定，避免抢占走/伸展）
-      const wristAboveShoulder_L = lm[L.LEFT_WRIST].y < midShoulderY - torsoH * 0.15;
-      const wristAboveShoulder_R = lm[L.RIGHT_WRIST].y < midShoulderY - torsoH * 0.15;
-      if (want(ACTION.BOTHRAISE) && wristAboveShoulder_L && wristAboveShoulder_R) return ACTION.BOTHRAISE;
-      if (want(ACTION.LEFTRASE) && wristAboveShoulder_L) return ACTION.LEFTRASE;
-      if (want(ACTION.RIGHTRASE) && wristAboveShoulder_R) return ACTION.RIGHTRASE;
+      // 🔧 真机增强（2026-12-15）：阈值 0.08→0.04（真人斜上举幅度远小于合成骨架），
+      //    并叠加"腕高于同侧肘"条件（B 方案的解剖特征）——防止手只是搭在肩上、
+      //    腕略高于肩但肘也在肩高时被误判成上举。
+      const wristAboveShoulder_L = lm[L.LEFT_WRIST].y < midShoulderY - torsoH * THRESH.raiseWristAboveShoulder;
+      const wristAboveShoulder_R = lm[L.RIGHT_WRIST].y < midShoulderY - torsoH * THRESH.raiseWristAboveShoulder;
+      const wristAboveElbow_L = lm[L.LEFT_WRIST].y < lm[L.LEFT_ELBOW].y - 0.01;
+      const wristAboveElbow_R = lm[L.RIGHT_WRIST].y < lm[L.RIGHT_ELBOW].y - 0.01;
+      const raiseL = wristAboveShoulder_L && wristAboveElbow_L;
+      const raiseR = wristAboveShoulder_R && wristAboveElbow_R;
+      if (want(ACTION.BOTHRAISE) && raiseL && raiseR) return ACTION.BOTHRAISE;
+      if (want(ACTION.LEFTRASE) && raiseL) return ACTION.LEFTRASE;
+      if (want(ACTION.RIGHTRASE) && raiseR) return ACTION.RIGHTRASE;
 
       // 3. 手臂水平伸展
       if (want(ACTION.ARMSTRETCH)) {
-        const wristNearShoulderY_L = Math.abs(lm[L.LEFT_WRIST].y - lm[L.LEFT_SHOULDER].y) < torsoH * 0.25;
-        const wristNearShoulderY_R = Math.abs(lm[L.RIGHT_WRIST].y - lm[L.RIGHT_SHOULDER].y) < torsoH * 0.25;
-        const wristFarFromTorso_L = Math.abs(lm[L.LEFT_WRIST].x - lm[L.LEFT_SHOULDER].x) > torsoH * 0.3;
-        const wristFarFromTorso_R = Math.abs(lm[L.RIGHT_WRIST].x - lm[L.RIGHT_SHOULDER].x) > torsoH * 0.3;
+        const wristNearShoulderY_L = Math.abs(lm[L.LEFT_WRIST].y - lm[L.LEFT_SHOULDER].y) < torsoH * THRESH.stretchShoulderYTol;
+        const wristNearShoulderY_R = Math.abs(lm[L.RIGHT_WRIST].y - lm[L.RIGHT_SHOULDER].y) < torsoH * THRESH.stretchShoulderYTol;
+        const wristFarFromTorso_L = Math.abs(lm[L.LEFT_WRIST].x - lm[L.LEFT_SHOULDER].x) > torsoH * THRESH.stretchArmXMin;
+        const wristFarFromTorso_R = Math.abs(lm[L.RIGHT_WRIST].x - lm[L.RIGHT_SHOULDER].x) > torsoH * THRESH.stretchArmXMin;
         if ((wristNearShoulderY_L && wristFarFromTorso_L) ||
             (wristNearShoulderY_R && wristFarFromTorso_R)) {
           return ACTION.ARMSTRETCH;
@@ -341,25 +399,24 @@
       // 4. 跳跃 / 跑 / 走
       if (want(ACTION.JUMP) && jumpActive) return ACTION.JUMP;
 
-      // 🔧 走/跑判定（真机 14 段采集标定，全部正确）
-      // 主判据 = 步频 flipHz（阈值 2.05；实测 walk ≤1.91 / run ≥2.22，两轮一致）
-      // 辅助     = 抬腿幅度 avgLiftNorm（阈值 0.28；实测 walk ≤0.172 / run ≥0.208）
-      //   幅度阈值不能低：玩家按「原地走」提示做时抬腿可到 0.17（中等高度），
-      //   若用 0.15 会把 walk 误判成 run 而屏蔽掉 walk 命中（真机实测 8 动作验证中 walk 0 命中）。
-      //   幅度只作「高抬腿=跑」的兜底，不作为走/跑的互斥分界。
+      // 🔧 走/跑判定（真机三轮实测标定，阈值见 THRESH 表）
+      // 主判据 = 步频 flipHz（THRESH.gaitRunFlipHz；实测 walk ≤1.91 / run ≥2.22，跨轮次稳定）
+      // 辅助     = 抬腿幅度 avgLiftNorm（THRESH.gaitHighLift；实测 walk ≤0.172 / run ≥0.208）
+      //   幅度只作「高抬腿=跑」的兜底，刻意取高值：玩家按「原地走」提示做时抬腿可到 0.17，
+      //   阈值太低会把 walk 误判成 run 而屏蔽 walk 命中（走误判成跑对计分伤害更大）。
       if (want(ACTION.RUN) || want(ACTION.WALK)) {
         const G = this._gaitFeatures(torsoH);
         this._lastGait = G;
-        // 需要 ≥1.5s 步态数据、≥12 帧样本才敢判别，避免起步窗口填充期误判
-        if (G.spanS >= 1.5 && G.frames >= 12) {
-          const stepping = G.lastFlipAgeMs < 1600 && G.avgLiftNorm > 0.025;  // 确实在踏步
-          const fast = G.flipHz >= 2.05;                                      // 节奏快 → 跑
-          const high = G.avgLiftNorm >= 0.28;                                 // 抬腿很高 → 跑
+        // 需要足够步态数据与样本数才敢判别，避免起步窗口填充期误判
+        if (G.spanS >= THRESH.gaitMinSpanS && G.frames >= THRESH.gaitMinFrames) {
+          const stepping = G.lastFlipAgeMs < THRESH.gaitStepMaxFlipAgeMs && G.avgLiftNorm > THRESH.gaitStepMinLift;  // 确实在踏步
+          const fast = G.flipHz >= THRESH.gaitRunFlipHz;     // 节奏快 → 跑
+          const high = G.avgLiftNorm >= THRESH.gaitHighLift; // 抬腿很高 → 跑
           // 跑：节奏快，或抬腿很高
           if (want(ACTION.RUN) && stepping && (fast || high)) return ACTION.RUN;
           // 走：只要在踏步且没有高抬腿。刻意不被 fast 挡住 ——
           //   玩家走得偏快时仍应判走，否则关卡 1~5 关的大量 walk 段会频繁丢分；
-          //   而「跑」的抬腿幅度（≥0.28）足以把真正的跑排除在 walk 之外。
+          //   而「跑」的抬腿幅度兜底足以把真正的跑排除在 walk 之外。
           if (want(ACTION.WALK) && stepping && !high) return ACTION.WALK;
         }
       }
@@ -372,7 +429,7 @@
      */
     _updateGait(ts, liftL, liftR, torsoH) {
       const d = liftL - liftR;                 // 左右踝抬升差
-      const deadband = torsoH * 0.06;          // 死区：差值太小时不翻转，避免噪声抖动被计成高频率
+      const deadband = torsoH * THRESH.gaitDeadband; // 死区：差值太小时不翻转，避免噪声抖动被计成高频率
       if (this._flipSign === 0) {
         if (Math.abs(d) > deadband) this._flipSign = d > 0 ? 1 : -1;
       } else if (Math.abs(d) > deadband && ((d > 0) !== (this._flipSign > 0))) {
@@ -382,7 +439,7 @@
         const n = this._flipTimes.length;
         if (n >= 2) {
           const interval = (this._flipTimes[n - 1] - this._flipTimes[n - 2]) / 1000;
-          if (interval > 0.12 && interval < 2.5) {
+          if (interval > THRESH.flipIntervalMinS && interval < THRESH.flipIntervalMaxS) {
             this._flipIntervals.push(interval);
             while (this._flipIntervals.length > 8) this._flipIntervals.shift();
           }
@@ -460,6 +517,7 @@
       this.canvas = null;      // 用于 drawSkeleton
       this.ctx = null;
       this.onPose = null;      // 回调 (mirroredLandmarks, timestamp)
+      this.onPlayerLost = null; // 回调 (reason)：主角长期丢失/被换人，提示重新校准
       this.detector = new ActionDetector();
       this.running = false;
       this._loopAlive = false;   // 检测循环是否存活（与 running 分离，见 _detectionLoop 注释）
@@ -475,6 +533,10 @@
     setActionCallback(cb) { this.detector.onAction = cb; }
     setBaselineReady(cb) { this.detector.onBaselineReady = cb; }
     setTargetAction(action) { this.detector.setTargetAction(action); }
+    setPlayerLostCallback(cb) {
+      this.onPlayerLost = cb;
+      if (this._playerLock) this._playerLock.onPlayerLost = cb;
+    }
 
     async start() {
       if (this.running) return;
@@ -551,6 +613,7 @@
       Platform.camera.close();
       this.video = null;
       this.detector.reset();
+      if (this._playerLock) this._playerLock.reset();
     }
 
     _detectionLoop() {
@@ -606,6 +669,14 @@
       const mirrored = results.poseLandmarks.map(p => ({
         x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility,
       }));
+      // A 兜底：主角锁定闸门。判定为换人/非主角时丢弃该帧，不喂给识别器。
+      if (MF.usePlayerLock && MF.PlayerLock) {
+        if (!this._playerLock) {
+          this._playerLock = new MF.PlayerLock();
+          if (this.onPlayerLost) this._playerLock.onPlayerLost = this.onPlayerLost;
+        }
+        if (!this._playerLock.filter(mirrored)) return;
+      }
       this.lastLandmarks = mirrored;
       this.detector.feed(mirrored, ts);
       if (this.onPose) this.onPose(mirrored, ts);

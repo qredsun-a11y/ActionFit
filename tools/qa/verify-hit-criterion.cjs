@@ -102,7 +102,7 @@ const sleep = boot.sleep;
     var g=MF.App.game, h=window.__hits, d=MF.App.pose.detector;
     var before = {score:g.score, combo:g.combo, hits:h.length};
     var cur = (g._currentSegment()||{}).action;
-    var wrong = ['walk','run','jump','squat','armstretch','leftrase','rightraise','bothraise']
+    var wrong = ['walk','run','jump','squat','armstretch','leftraise','rightraise','bothraise']
       .filter(function(x){return x!==cur;})[0];
     d.onAction(wrong, 1, 400);          // 模拟检测器防抖后触发
     return JSON.stringify({before:before, after:{score:g.score, combo:g.combo, hits:h.length},

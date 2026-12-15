@@ -65,6 +65,7 @@
     _visible: false,
     _pulse: 0,
     _mergedOnce: false,
+    _gender: 'male',   // 角色性别：'male' | 'female'，进入游戏前由入口设置
 
     /** 初始化：在 2D canvas 上层创建透明 WebGL 画布 */
     init(canvas) {
@@ -110,86 +111,90 @@
      *  刻意规避动画 IP（朱迪警官）的灰紫制服/星形警徽/录音笔/耳斑等标志元素。
      *  关节与骨骼数量、骨架驱动逻辑保持不变。
      */
+    /** 精细 3D 角色：蓝白分块运动风（替换原「神州警官兔」）
+     *  设计：卡通精致五官 + 宝蓝层次护甲 + 蓝白分块肌肉，MeshStandard 材质带高光质感。
+     *  ⚠️ 骨架驱动接口保持不变：joints / boneMeshes / sleeves / limbCovers / head / body / glow / groundRing。
+     */
     _buildAvatar() {
       const root = this._root = new THREE.Group();
       this._scene.add(root);
 
-      // ===== 原创「神州警官兔」配色 =====
-      // 规避《疯狂动物城》朱迪警官的标志性元素（灰紫制服/星形警徽/录音笔/耳斑），
-      // 采用中国森林公安风格的深藏青 + 橄榄绿 + 金色饰边，做独立原创角色。
-      const fur      = new THREE.MeshLambertMaterial({ color: 0xd2a679 }); // 暖沙棕毛（保留）
-      const furLight = new THREE.MeshLambertMaterial({ color: 0xead9c2 }); // 口鼻/肚皮浅毛
-      const earIn    = new THREE.MeshLambertMaterial({ color: 0xe8a0a6 }); // 内耳粉
-      const uniform  = new THREE.MeshLambertMaterial({ color: 0x1e3a5f }); // 深藏青制服（非灰紫）
-      const uniform2 = new THREE.MeshLambertMaterial({ color: 0x162b47 }); // 深藏青裤/帽（更深）
-      const olive    = new THREE.MeshLambertMaterial({ color: 0x4a5d3a }); // 橄榄绿装饰边
-      const gold     = new THREE.MeshLambertMaterial({ color: 0xe3b64e }); // 金色饰边/纽扣/警徽
-      const badgeBg  = new THREE.MeshLambertMaterial({ color: 0x2d4a6b }); // 警徽底
-      const khaki    = uniform2; // 兼容骨骼/腿部引用
-      const moss     = uniform;  // 兼容躯干引用
-      const straw    = uniform2; // 警帽主体
-      const strawBd  = gold;     // 帽带改金色饰边
-      const carrot   = new THREE.MeshLambertMaterial({ color: 0xea580c }); // 胡萝卜胸针（保留，通用田园符号）
-      const leaf     = new THREE.MeshLambertMaterial({ color: 0x4d9f4a }); // 萝卜叶
-      const dark     = new THREE.MeshLambertMaterial({ color: 0x2e2a26 }); // 五官深色
+      // ===== 材质（PBR 质感：护甲带高光反射，皮肤柔和）=====
+      const std = (color, rough, metal) => new THREE.MeshStandardMaterial({
+        color, roughness: rough == null ? 0.55 : rough,
+        metalness: metal == null ? 0.0 : metal,
+      });
+      const bodyBase  = std(0xe3e9f2, 0.62, 0.05); // 浅灰白：躯干基底
+      const skinFace  = std(0xf6d9bd, 0.85, 0.0);  // 卡通暖肤
+      const blueDeep  = std(0x1b3a86, 0.32, 0.35); // 宝蓝护甲：金属高光
+      const blueMid   = std(0x2f5fc4, 0.38, 0.25);
+      const blueLight = std(0x86b0f5, 0.40, 0.15); // 浅蓝：胸甲/小腿
+      const white     = std(0xffffff, 0.35, 0.1);  // 白色分块线/眼白
+      const dark      = std(0x22201e, 0.7, 0.0);   // 五官深色
+      const hairMat   = std(0x16306e, 0.45, 0.12); // 头发深蓝
+      const shineMat  = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const blushMat  = std(0xef9a9a, 0.9, 0.0);
+      const lipMat    = std(0xc96b6b, 0.7, 0.0);
+      const outline   = new THREE.MeshBasicMaterial({ color: 0x0e1a33, side: THREE.BackSide });
 
-      // 关节球（15 个）—— 索引不变，仅换毛色
+      // 兼容别名（旧引用名不遗漏）
+      const fur = bodyBase, furLight = bodyBase, earIn = bodyBase;
+      const uniform = bodyBase, uniform2 = blueDeep, khaki = blueDeep;
+      const olive = blueDeep, gold = white, badgeBg = blueDeep;
+      const straw = blueDeep, strawBd = white;
+      const carrot = blueLight, leaf = blueLight, moss = bodyBase;
+
+      // 工具：给一个 mesh 生成描边壳（背面放大法），返回描边 mesh
+      const addOutline = (mesh, scale) => {
+        const o = new THREE.Mesh(mesh.geometry, outline);
+        o.position.copy(mesh.position);
+        o.rotation.copy(mesh.rotation);
+        o.scale.copy(mesh.scale).multiplyScalar(scale || 1.06);
+        return o;
+      };
+
+      // ===== 关节球（15 个）：索引不变 =====
       const joints = this._joints = {};
-      const jointKeys = Object.keys(L);
-      jointKeys.forEach(k => {
-        // 🔧 黄金头身比后 NOSE 关节球也要隐藏：它本该藏在头里，头缩到 0.653 后
-        //   从帽子上方露出成浅棕球（截图确认）。面部已有口鼻/粉鼻 mesh，不需要关节球。
+      Object.keys(L).forEach(k => {
         const isCore = k === 'LEFT_HIP' || k === 'RIGHT_HIP' ||
                        k === 'LEFT_SHOULDER' || k === 'RIGHT_SHOULDER' || k === 'NOSE';
         const isFoot = k.indexOf('KNEE') >= 0 || k.indexOf('ANKLE') >= 0;
-        const geo = new THREE.SphereGeometry(isCore ? 0.1 : 0.085, 8, 6);
+        const geo = new THREE.SphereGeometry(isCore ? 0.095 : 0.082, 12, 10);
         const mat = isFoot ? khaki : fur;
         const m = new THREE.Mesh(geo, mat);
-        // 🔧 肩/髋 4 个「核心关节球」本就该藏在制服椭球内。近距离按 grow 放大后
-        // 会从肩膀斜坡露出，形成"手臂根部悬空圆球"（真机 near-live 确认）。标记后在
-        // _applyPoints 里恒隐藏；四肢关节球（肘/腕/膝/踝）保留。
         m.userData.isCore = isCore;
         joints[k] = m;
         root.add(m);
       });
 
-      // 骨骼圆柱（每帧更新位置/朝向/长度）
+      // ===== 骨骼圆柱：大腿宝蓝 / 小腿浅蓝 / 手臂灰白 =====
       this._boneMeshes = BONES.map(pair => {
         const isArm = pair[0].indexOf('SHOULDER') >= 0 && pair[1].indexOf('ELBOW') >= 0 ||
                       pair[0].indexOf('ELBOW') >= 0 && pair[1].indexOf('WRIST') >= 0;
         const isLeg = pair[0].indexOf('HIP') >= 0 || pair[0].indexOf('KNEE') >= 0 ||
                       pair[1].indexOf('KNEE') >= 0 || pair[1].indexOf('ANKLE') >= 0;
-        const color = isLeg ? 0x162b47 : isArm ? 0xd2a679 : 0x1e3a5f;
-        // 🔧 黄金比例：腿骨改「上粗下细」锥形（髋端 0.12 → 踝端 0.07），
-        //   消除两根等粗筷子插地的观感，增加力量感。手臂维持等粗。
-        //   注意圆柱原点在底部（translate 后半），top=正 Y 端=关节 b 端。
+        const isThigh = pair[0].indexOf('HIP') >= 0;
+        const isShin = pair[0].indexOf('KNEE') >= 0;
+        const color = isThigh ? 0x1b3a86 : isShin ? 0x86b0f5 : 0xe3e9f2;
         const geo = isLeg
-          ? new THREE.CylinderGeometry(0.07, 0.12, 1, 6)
-          : new THREE.CylinderGeometry(0.09, 0.09, 1, 6);
-        geo.translate(0, 0.5, 0); // 原点移到底部，便于缩放
-        const mat = new THREE.MeshLambertMaterial({ color });
-        const m = new THREE.Mesh(geo, mat);
+          ? new THREE.CylinderGeometry(0.075, 0.12, 1, 12)
+          : new THREE.CylinderGeometry(0.088, 0.088, 1, 12);
+        geo.translate(0, 0.5, 0);
+        const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.12 }));
         m.userData.pair = pair;
         root.add(m);
         return m;
       });
 
-      // 🔧 袖肩球（2 个）：盖住「手臂根部 ↔ 制服上沿」的缝隙。
-      //   极端肩宽时肩点 X/Y 都超出制服椭球，手臂圆柱顶端悬空成"木棍"。
-      //   挂 root（与手臂同一坐标系），每帧定位到肩点、按 grow 缩放。
-      //   正常肩宽时球完全藏在制服椭球内，外观零影响。
+      // 袖肩球
       this._sleeves = [-1, 1].map(() => {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), uniform);
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), uniform);
         m.visible = false;
         root.add(m);
         return m;
       });
 
-      // 🔧 P0 骨架联动覆盖件（8 个 Capsule，r160 内置）：
-      //   2 上臂袖筒（SHOULDER→ELBOW）+ 2 前臂短袖（ELBOW→WRIST 近肘段）+ 4 腿裤段。
-      //   贴着 _boneMeshes 同款逻辑每帧定位/朝向/拉长，消除「裤子椭球 ↔ 腿圆柱」空隙
-      //   和「裸肉手臂木棍」感。前臂只盖近肘 45%，远端露毛手腕（保留兔子特征）。
-      //   全部挂 root（动态件），不进 head/body 的静态合批。
+      // 四肢覆盖件：手臂灰白 / 大腿宝蓝 / 小腿浅蓝（分段更高，圆润）
       this._limbCovers = BONES.map(pair => {
         const isUpperArm = pair[0].indexOf('SHOULDER') >= 0 && pair[1].indexOf('ELBOW') >= 0;
         const isForearm = pair[0].indexOf('ELBOW') >= 0 && pair[1].indexOf('WRIST') >= 0;
@@ -197,252 +202,213 @@
         const isShin = pair[0].indexOf('KNEE') >= 0;
         const isLeg = isThigh || isShin;
         if (!isUpperArm && !isForearm && !isLeg) return null;
-        const mat = isUpperArm || isForearm ? uniform : uniform2;
-        // 🔧 黄金比例：腿段按「上粗下细」分档（大腿 0.135 / 小腿 0.10），
-        //   与锥形腿骨同向，消除筷子腿；袖筒维持 0.105。
-        // CapsuleGeometry(radius, length=1, capSeg=4, radialSeg=6)，原点在中心
+        const mat = isUpperArm || isForearm ? bodyBase : isThigh ? blueDeep : blueLight;
         const radius = isUpperArm || isForearm ? 0.105 : isThigh ? 0.135 : 0.10;
-        const geo = new THREE.CapsuleGeometry(radius, 1, 4, 6);
+        const geo = new THREE.CapsuleGeometry(radius, 1, 6, 12);
         const m = new THREE.Mesh(geo, mat);
         m.userData.pair = pair;
-        // 前臂短袖：只覆盖近肘 45%，通过驱动层的 shrink 标记实现（见 _applyPoints）
         if (isForearm) m.userData.frac = 0.45;
         m.visible = false;
         root.add(m);
         return m;
       });
 
-      // ===== 头部 Group：兔子头 + 长耳 + 五官 + 稻草帽 =====
-      // 用 Group 承载，_applyPoints 只移动 group.position，所有部件跟随
+      // ===== 头部：精致卡通脸 + 层次发型 =====
       const head = new THREE.Group();
       this._head = head;
-      // 🔧 黄金头身比：不含耳头高:躯干高 = 1:1.618。
-      //   实测（默认站姿）不含耳头高 0.501、躯干 0.645 → 比值 0.777，头偏小；
-      //   目标头高 0.645/1.618≈0.399，故 head scale 0.82×0.796≈0.653。
-      // ⚠️ 这里与 _applyPoints 里的 `0.653 * grow` 是同一口径，两处必须同步改。
       head.scale.set(0.653, 0.653, 0.653);
+      const female = this._gender === 'female';
 
-      // 头颅（略宽，偏方下颌 → 男性化）
-      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), fur);
-      skull.scale.set(1.05, 0.95, 1.0);
-      head.add(skull);
+      // 脸型：球体压出下巴（女更尖）
+      const faceGeo = new THREE.SphereGeometry(0.29, 24, 20);
+      const fp = faceGeo.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const y = fp.getY(i);
+        if (y < 0) { // 下半部收窄成下巴
+          const k = 1 + (y / 0.29) * (female ? 0.20 : 0.14);
+          fp.setX(i, fp.getX(i) * k);
+          fp.setZ(i, fp.getZ(i) * k);
+        }
+      }
+      faceGeo.computeVertexNormals();
+      const face = new THREE.Mesh(faceGeo, skinFace);
+      face.scale.set(1.02, female ? 1.0 : 0.98, 0.92);
+      head.add(face);
 
-      // 口鼻（前突，浅毛）—— 黄金头身比后头缩到 0.653，口鼻需同比收小，
-      //   否则会从两耳之间的缝隙露出，在帽子上方形成突兀的浅色球（截图确认）。
-      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), furLight);
-      muzzle.position.set(0, -0.09, 0.19);
-      muzzle.scale.set(1, 0.8, 0.9);
-      head.add(muzzle);
-
-      // 粉鼻
-      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), earIn);
-      nose.position.set(0, -0.05, 0.28);
-      head.add(nose);
-
-      // 门牙（兔子标志）—— 缩小到只露上边缘，消除「龅牙面具」感
-      const toothGeo = new THREE.BoxGeometry(0.045, 0.035, 0.02);
+      // 耳
       [-1, 1].forEach(s => {
-        const t = new THREE.Mesh(toothGeo, new THREE.MeshLambertMaterial({ color: 0xfffdf5 }));
-        t.position.set(0.026 * s, -0.16, 0.325);
-        head.add(t);
-      });
-
-      // 眼睛（放大 + 白色高光，增加灵动感）+ 粗眉（男性化）
-      const eyeShine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      [-1, 1].forEach(s => {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), dark);
-        eye.position.set(0.11 * s, 0.03, 0.245);
-        head.add(eye);
-        // 高光球：偏左上、贴在眼球表面（观察者视角 x 负为左）
-        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 5), eyeShine);
-        shine.position.set(0.11 * s - 0.014, 0.045, 0.288);
-        head.add(shine);
-        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.028, 0.025), dark);
-        brow.position.set(0.11 * s, 0.105, 0.25);
-        brow.rotation.z = -0.16 * s; // 眉毛略压低，坚毅感
-        head.add(brow);
-      });
-
-      // 长耳朵（左右各一，内耳粉色；骨架驱动时随头部整体移动）
-      this._ears = [];
-      [-1, 1].forEach(s => {
-        const ear = new THREE.Group();
-        // 🔧 耳朵收起：撤销上一轮 1:1.618 加长（4.87→4.2），并减小静态张角（下条），
-        //   让耳朵贴合头部、不再竖直张开。保留基础长度维持兔子识别度。
-        const outer = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), fur);
-        outer.scale.set(0.8, 4.2, 0.6);
-        ear.add(outer);
-        const inner = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), earIn);
-        inner.scale.set(0.7, 3.8, 0.45);
-        inner.position.set(0, 0.01, 0.045);
-        ear.add(inner);
-        ear.position.set(0.17 * s, 0.38, 0.12);
-        // 🔧 耳朵收起：向两侧倒下贴头（张角 0.12→0.95rad≈54°），不再竖直冲天。
-        ear.rotation.z = -0.95 * s;
-        ear.userData.side = s;
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), skinFace);
+        ear.scale.set(0.55, 1, 0.7);
+        ear.position.set(0.28 * s, -0.02, 0);
         head.add(ear);
-        this._ears.push(ear);
       });
 
-      // ===== 原创警官大檐帽（藏青 + 金色帽墙边，非朱迪警帽）=====
-      // 🔧 黄金头身比后帽冠需加宽：头缩到 0.653、口鼻(muzzle)相对头部变大，
-      //   旧帽冠 0.17 太窄会从两耳间露出浅色口鼻球；加宽帽冠/帽檐盖住头顶。
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.03, 14), straw);
-      brim.position.y = 0.14;   // 帽檐上移避让眼睛（相对帽冠下缘）
-      head.add(brim);
-      // 帽檐金色包边（警帽标志，田园草帽没有）
-      const brimEdge = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.012, 6, 20), gold);
-      brimEdge.rotation.x = Math.PI / 2;
-      brimEdge.position.y = 0.152;
-      head.add(brimEdge);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.19, 12), straw);
-      crown.position.y = 0.26;
-      head.add(crown);
-      // 金色帽墙带
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.202, 0.202, 0.035, 12), strawBd);
-      band.position.y = 0.185;
-      head.add(band);
-      // 帽徽：原创六边形盾（非星形），正面朝前
-      const capBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 5), gold);
-      capBadge.rotation.x = Math.PI / 2;
-      capBadge.position.set(0, 0.27, 0.205);
-      head.add(capBadge);
-      const capBadgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 5), badgeBg);
-      capBadgeCore.rotation.x = Math.PI / 2;
-      capBadgeCore.position.set(0, 0.27, 0.213);
-      head.add(capBadgeCore);
+      // 头发：顶层盖 + 分缕
+      if (female) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.60), hairMat);
+        cap.position.y = 0.02; head.add(cap);
+        [-1, 1].forEach(s => {
+          const side = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.38, 6, 12), hairMat);
+          side.position.set(0.27 * s, -0.10, -0.02);
+          side.rotation.z = -0.07 * s; head.add(side);
+          // 发梢束
+          const tip = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), hairMat);
+          tip.position.set(0.28 * s, -0.30, -0.02); head.add(tip);
+        });
+        const back = new THREE.Mesh(new THREE.SphereGeometry(0.265, 18, 14), hairMat);
+        back.scale.set(1, 1.15, 0.7); back.position.set(0, -0.05, -0.15); head.add(back);
+        // 刘海分缕
+        for (let i = -1; i <= 1; i++) {
+          const bang = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.13, 4, 10), hairMat);
+          bang.position.set(i * 0.10, 0.17, 0.235);
+          bang.rotation.z = 0.18 * i; head.add(bang);
+        }
+      } else {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.50), hairMat);
+        cap.position.y = 0.04; head.add(cap);
+        // 短发分缕（额前）
+        for (let i = -2; i <= 2; i++) {
+          const tuft = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.11, 4, 10), hairMat);
+          tuft.position.set(i * 0.085, 0.15 - Math.abs(i) * 0.012, 0.225);
+          tuft.rotation.z = 0.28 * i; head.add(tuft);
+        }
+      }
 
+      // 眼睛：眼眶 + 眼白 + 虹膜 + 瞳孔 + 高光 + 眼线 + 眉
+      const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 });
+      const irisMat = new THREE.MeshStandardMaterial({ color: female ? 0x6b4a2f : 0x3a4a6b, roughness: 0.35 });
+      const pupilMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.2 });
+      const lineMat = new THREE.MeshStandardMaterial({ color: 0x2e2a26, roughness: 0.6 });
+      [-1, 1].forEach(s => {
+        const ex = 0.115 * s, ey = 0.025;
+        // 眼眶（深色底盘）
+        const socket = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 12), skinFace);
+        socket.scale.set(1, 1.15, 0.4);
+        socket.position.set(ex, ey, 0.255); head.add(socket);
+        // 眼白
+        const eyeball = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), eyeWhite);
+        eyeball.scale.set(1, 1.18, 0.55);
+        eyeball.position.set(ex, ey, 0.272); head.add(eyeball);
+        // 虹膜 + 瞳孔 + 高光
+        const iris = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 10), irisMat);
+        iris.scale.set(1, 1, 0.5); iris.position.set(ex, ey, 0.306); head.add(iris);
+        const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 8), pupilMat);
+        pupil.scale.set(1, 1, 0.5); pupil.position.set(ex, ey, 0.318); head.add(pupil);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), shineMat);
+        shine.position.set(ex - 0.016, ey + 0.022, 0.33); head.add(shine);
+        const shine2 = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), shineMat);
+        shine2.position.set(ex + 0.014, ey - 0.012, 0.33); head.add(shine2);
+        // 上眼线
+        const lid = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.010, 6, 16, Math.PI), lineMat);
+        lid.scale.set(1, 1.15, 1); lid.position.set(ex, ey + 0.005, 0.30); head.add(lid);
+        // 眉
+        const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.10, 4, 8), hairMat);
+        brow.rotation.z = Math.PI / 2 - 0.12 * s;
+        brow.position.set(ex, 0.13, 0.275); head.add(brow);
+        // 腮红（女）
+        if (female) {
+          const blush = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 10),
+            new THREE.MeshStandardMaterial({ color: 0xef9a9a, roughness: 0.9, transparent: true, opacity: 0.7 }));
+          blush.scale.set(1, 0.55, 0.3); blush.position.set(0.185 * s, -0.075, 0.235); head.add(blush);
+        }
+      });
+
+      // 鼻（立体锥）
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.07, 12), skinFace);
+      nose.rotation.x = Math.PI / 2.6; nose.position.set(0, -0.055, 0.305); head.add(nose);
+      // 嘴：上唇弧 + 微笑
+      const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.011, 8, 18, Math.PI), lineMat);
+      mouth.rotation.z = Math.PI; mouth.position.set(0, -0.13, 0.278); head.add(mouth);
+      const lip = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xd98a8a, roughness: 0.6 }));
+      lip.scale.set(1.4, 0.5, 0.4); lip.position.set(0, -0.142, 0.282); head.add(lip);
+
+      this._ears = [];
       root.add(head);
 
-      // ===== 躯干 Group：原创警官制服（深藏青）=====
+      // ===== 躯干：连贯肌肉体积 + 分层护甲 =====
       const body = new THREE.Group();
       this._body = body;
+      // 基底（基准半宽 0.432 = 0.36×1.2，驱动层依赖，勿改）
+      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 20), bodyBase);
+      shirt.scale.set(1.2, 0.80, 0.60); shirt.position.y = 0.10; body.add(shirt);
+      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 20), blueDeep);
+      pants.scale.set(1.2, 0.8, 0.60); pants.position.y = -0.26; body.add(pants);
 
-      // 制服上衣（圆润椭球）
-      // 🔧 黄金比例：横向 1.5→1.2（收窄 20%，消除「横向压扁的蘑菇」）。
-      //   之所以能收窄而不裸露肩关节：_lmToPoints 的 UPPER_X=0.86 已把肩点内收 14%，
-      //   兜底 needX 同步改用 0.432 基准（见 _applyPoints），四档仍盖住肩点。
-      //   ⚠️ 基准半宽 0.432 = 0.36×1.2，两处必须同步改。
-      const shirt = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), uniform);
-      shirt.scale.set(1.2, 0.80, 0.60);  // y 0.85→0.80：缩短上半身，显腿长
-      shirt.position.y = 0.10;   // 下摆下移，压住裤腰消接缝
-      body.add(shirt);
+      const armorMat = new THREE.MeshStandardMaterial({ color: 0x2a52be, metalness: 0.35, roughness: 0.35 });
+      const armorLightMat = new THREE.MeshStandardMaterial({ color: 0x93b4f5, metalness: 0.25, roughness: 0.4 });
+      const edgeMat = new THREE.MeshStandardMaterial({ color: 0xeaf1ff, metalness: 0.5, roughness: 0.25 });
 
-      // 制服裤子（更深藏青）—— 保留当「腰胯」，往下延伸包住两条裤腿顶端
-      // 🔧 横向同步 1.5→1.2，基准半宽 0.408 = 0.34×1.2；y 0.9→0.8 配合上半身收短
-      const pants = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), uniform2);
-      pants.scale.set(1.2, 0.8, 0.60);
-      pants.position.y = -0.26;
-      body.add(pants);
-
-      // 翻领（橄榄绿，两片斜置）—— 补 rotation.x 贴合肩坡，避免悬空穿模
+      // 胸肌：两片立体护甲 + 描边高光
       [-1, 1].forEach(s => {
-        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.03), olive);
-        collar.position.set(0.1 * s, 0.36, 0.14);
-        collar.rotation.z = -0.5 * s;
-        collar.rotation.x = -0.35;
-        body.add(collar);
+        const pec = new THREE.Mesh(new THREE.SphereGeometry(0.175, 20, 16), armorLightMat);
+        pec.scale.set(1.0, 0.74, 0.5);
+        pec.position.set(0.17 * s, 0.20, 0.175); pec.rotation.z = -0.06 * s;
+        body.add(pec);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.009, 6, 22, Math.PI * 0.9), edgeMat);
+        rim.rotation.z = 0.1 * s; rim.position.set(0.17 * s, 0.255, 0.24); body.add(rim);
+        // 锁骨
+        const clav = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.16, 4, 8), edgeMat);
+        clav.rotation.z = Math.PI / 2 - 0.10 * s; clav.position.set(0.17 * s, 0.32, 0.225); body.add(clav);
       });
 
-      // 肩章（金色条 + 橄榄底，肩部两侧）—— rotation.x 贴合肩坡
+      // 腹肌：6 块，立体 + 中线
+      for (let row = 0; row < 3; row++) {
+        [-1, 1].forEach(s => {
+          const ab = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 12), edgeMat);
+          ab.scale.set(0.95, 0.7, 0.42);
+          ab.position.set(0.085 * s, 0.055 - row * 0.082, 0.19 - row * 0.012);
+          body.add(ab);
+        });
+      }
+      const midline = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.30, 4, 8), armorMat);
+      midline.position.set(0, 0.06, 0.19); body.add(midline);
+
+      // 肩甲：分层（底甲 + 高光边）
       [-1, 1].forEach(s => {
-        const epaulet = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.13), olive);
-        epaulet.position.set(0.27 * s, 0.3, 0);
-        epaulet.rotation.x = -0.35;
-        body.add(epaulet);
-        const epauletLine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.13), gold);
-        epauletLine.position.set(0.27 * s, 0.328, 0);
-        epauletLine.rotation.x = -0.35;
-        body.add(epauletLine);
+        const sh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 18, 14), armorMat);
+        sh.scale.set(1.15, 0.9, 1.0); sh.position.set(0.30 * s, 0.30, 0.02); body.add(sh);
+        const trim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 8, 22, Math.PI), edgeMat);
+        trim.rotation.z = Math.PI / 2; trim.rotation.y = 0.1 * s;
+        trim.position.set(0.335 * s, 0.30, 0.02); body.add(trim);
       });
 
-      // 金色纽扣（中线竖直三颗）
-      [0.26, 0.16, 0.06].forEach(y => {
-        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), gold);
-        btn.position.set(0, y, 0.225);
-        body.add(btn);
-      });
-
-      // 腰带（金色扣环 + 深色带）
-      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.075, 12), uniform2);
-      belt.scale.set(1, 1, 0.62);
-      belt.position.y = -0.02;
-      body.add(belt);
-      const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.075, 0.02), gold);
-      beltBuckle.position.set(0, -0.02, 0.225);
-      body.add(beltBuckle);
-
-      // 原创警徽：六边形盾牌 + 中心麦穗点（非朱迪星形徽章），左胸
-      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.015, 5), gold);
-      badge.rotation.x = Math.PI / 2;
-      badge.position.set(-0.2, 0.19, 0.2);
-      body.add(badge);
-      const badgeCore = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.017, 6), badgeBg);
-      badgeCore.rotation.x = Math.PI / 2;
-      badgeCore.position.set(-0.2, 0.19, 0.21);
-      body.add(badgeCore);
-      const wheat = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 5), gold);
-      wheat.position.set(-0.2, 0.19, 0.222);
-      body.add(wheat);
-
-      // 胡萝卜胸针（保留，神州田园符号，非动画 IP 录音笔道具），右胸
-      const carrotMesh = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.12, 7), carrot);
-      carrotMesh.position.set(0.2, 0.19, 0.2);
-      carrotMesh.rotation.x = 0.22;
-      body.add(carrotMesh);
-      const leafMesh = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.06, 5), leaf);
-      leafMesh.position.set(0.2, 0.27, 0.2);
-      body.add(leafMesh);
-
-      // 浅色肚皮（制服下摆露出的毛）—— 再压扁收窄，消除腰线「鼓出来的球形缝隙」。
-      // 旧 (0.8,0.75,0.42) 在收窄制服后相对过大，像贴了个白球；改为更扁更窄、贴住下摆。
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), furLight);
-      belly.scale.set(0.62, 0.52, 0.30);
-      belly.position.set(0, -0.11, 0.16);
-      body.add(belly);
+      // 腰带 + 扣
+      const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.065, 24), armorMat);
+      waist.scale.set(1, 1, 0.62); waist.position.y = -0.02; body.add(waist);
+      const waistLine = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.010, 8, 28), edgeMat);
+      waistLine.rotation.x = Math.PI / 2; waistLine.scale.set(1, 0.62, 1);
+      waistLine.position.y = 0.012; body.add(waistLine);
+      const buckle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 6), edgeMat);
+      buckle.rotation.x = Math.PI / 2; buckle.position.set(0, -0.02, 0.225); body.add(buckle);
 
       root.add(body);
-
-      // 绒球尾巴（固定在髋部后方）
-      // 🔧 黄金头身比后头缩小，旧 y=0.74/z=-0.3 的尾巴会从两耳之间露到头顶（真机截图确认）。
-      //   下移到髋后、后移藏进制服阴影：y=0.55, z=-0.45，正面视角完全不可见。
-      this._tail = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), furLight);
-      this._tail.position.set(0, 0.55, -0.45);
-      root.add(this._tail);
 
       // 命中光环
       this._glow = new THREE.Mesh(
         new THREE.RingGeometry(0.75, 0.95, 32),
-        new THREE.MeshBasicMaterial({
-          color: 0x4ade80, transparent: true, opacity: 0,
-          side: THREE.DoubleSide, depthWrite: false,
-        })
+        new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0,
+          side: THREE.DoubleSide, depthWrite: false })
       );
       this._glow.position.z = -0.5;
       root.add(this._glow);
 
-      // 🔧 脚底地面光圈（黄金构图）：水平圆环 + 中心圆盘，稳固视觉重心，
-      //   消除纯黑背景下「角色悬空」的空间感缺失。金色调与制服饰边呼应（非赛博霓虹，
-      //   避免与神州田园警官风格冲突）。直径与身高比≈0.618。挂 root 不进合批，常显。
-      //   ⚠️ 挂在 root 而非 body：body 每帧随骨架缩放/位移，光圈应固定在世界地面。
+      // 脚底光圈
       this._groundRing = new THREE.Group();
       const ringOuter = new THREE.Mesh(
         new THREE.RingGeometry(0.55, 0.62, 40),
-        new THREE.MeshBasicMaterial({ color: 0xe3b64e, transparent: true, opacity: 0.45,
+        new THREE.MeshBasicMaterial({ color: 0x7ba7f0, transparent: true, opacity: 0.45,
           side: THREE.DoubleSide, depthWrite: false })
       );
       const ringInner = new THREE.Mesh(
         new THREE.RingGeometry(0.22, 0.25, 32),
-        new THREE.MeshBasicMaterial({ color: 0xe3b64e, transparent: true, opacity: 0.3,
+        new THREE.MeshBasicMaterial({ color: 0x7ba7f0, transparent: true, opacity: 0.3,
           side: THREE.DoubleSide, depthWrite: false })
       );
-      ringOuter.rotation.x = -Math.PI / 2;
-      ringInner.rotation.x = -Math.PI / 2;
+      ringOuter.rotation.x = -Math.PI / 2; ringInner.rotation.x = -Math.PI / 2;
       this._groundRing.add(ringOuter, ringInner);
-      // 黄金构图把脚底推到屏幕 0.99，真正地面圈会出画；改为脚踝高度的装饰环，
-      // 视觉上仍在脚下、提供落地感，且不侵入底部 UI（0.9~1.0）。
       this._groundRing.position.y = -0.72;
-      this._scene.add(this._groundRing);    // 加 scene 而非 root，避免受 root 变换影响
+      this._scene.add(this._groundRing);
 
       // 初始站姿
       this._applyDefaultPose();
@@ -721,6 +687,26 @@
       }
     },
 
+    /** 设置角色性别（'male' | 'female'）
+     *  入口在进入游戏前调用：此时 3D 未 init，仅记录性别，init 时自动采用。
+     *  若已 init（运行中运行切换），则安全销毁旧角色后按新性别重建。
+     */
+    setGender(g) {
+      const next = g === 'female' ? 'female' : 'male';
+      if (this._gender === next && this._root) return;
+      this._gender = next;
+      if (!this._enabled || !this._scene) return;   // 未初始化：记录即可
+      // 已初始化：移除旧角色根节点与地面光圈，重置合批标记后重建
+      if (this._root) { this._scene.remove(this._root); this._root = null; }
+      if (this._groundRing) { this._scene.remove(this._groundRing); this._groundRing = null; }
+      this._boneMeshes = [];
+      this._ears = [];
+      this._mergedOnce = false;
+      this._lastLandmarks = null;
+      this._buildAvatar();
+      if (this._w && this._h) this.resize(this._w, this._h);
+    },
+
     /** 命中反馈：光环脉冲 */
     flashHit() {
       this._pulse = 1;
@@ -891,5 +877,9 @@
   };
 
   MF.Avatar3D = Avatar3D;
+  // 角色方案开关：true = B 方案精细 3D；false = A 方案 2D 立绘（默认，视觉更优）。
+  // 对比切换：控制台执行 `MF.useAvatar3D = true; MF.App._initAvatar3D()`（B）
+  //           或 `MF.useAvatar3D = false; MF.App._initAvatar3D()`（A）。
+  if (MF.useAvatar3D === undefined) MF.useAvatar3D = false;
 
 })(typeof window !== 'undefined' ? window : globalThis);

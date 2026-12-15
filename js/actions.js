@@ -22,7 +22,7 @@
     NONE: 'none',
     WALK: 'walk', RUN: 'run', JUMP: 'jump', SQUAT: 'squat',
     ARMSTRETCH: 'armstretch',
-    LEFTRASE: 'leftrase', RIGHTRASE: 'rightraise', BOTHRAISE: 'bothraise',
+    LEFTRASE: 'leftraise', RIGHTRASE: 'rightraise', BOTHRAISE: 'bothraise',
   };
 
   // 八个动作元信息（单一权威定义）
@@ -38,7 +38,7 @@
     { id: 'jump',       short: '跳',   label: '🦘 跳跃',        full: '跳跃',         say: '跳跃',       icon: '🦘', kind: 'vertical' },
     { id: 'squat',      short: '蹲',   label: '🪑 蹲下',        full: '蹲下',         say: '下蹲',       icon: '🪑', kind: 'pose' },
     { id: 'armstretch', short: '伸展', label: '✋ 手臂水平伸展', full: '手臂水平伸展', say: '手臂伸展',   icon: '✋', kind: 'arm' },
-    { id: 'leftrase',   short: '左举', label: '☝️ 左臂上举',    full: '左臂上举',     say: '左臂上举',   icon: '☝️', kind: 'arm' },
+    { id: 'leftraise',  short: '左举', label: '☝️ 左臂上举',    full: '左臂上举',     say: '左臂上举',   icon: '☝️', kind: 'arm' },
     { id: 'rightraise', short: '右举', label: '☝️ 右臂上举',    full: '右臂上举',     say: '右臂上举',   icon: '☝️', kind: 'arm' },
     { id: 'bothraise',  short: '双举', label: '🙌 双臂上举',    full: '双臂上举',     say: '双臂上举',   icon: '🙌', kind: 'arm' },
   ];
@@ -53,8 +53,8 @@
   //   mid  : 中强度，混入跑
   //   high : 高强度，跑+跳+蹲+双举高频切换
   const DIFFICULTY = {
-    low:  ['walk', 'armstretch', 'leftrase', 'rightraise'],
-    mid:  ['run', 'walk', 'armstretch', 'leftrase', 'rightraise'],
+    low:  ['walk', 'armstretch', 'leftraise', 'rightraise'],
+    mid:  ['run', 'walk', 'armstretch', 'leftraise', 'rightraise'],
     high: ['run', 'jump', 'squat', 'bothraise', 'run', 'jump'],
   };
 

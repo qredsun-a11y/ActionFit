@@ -7,7 +7,7 @@
  *                              walk liftNorm 0.079 / 0.102   run liftNorm 0.208 / 0.275
  *   轮次B（死区 torsoH*0.06）：walk flipHz 0.05 / 1.09   run flipHz 2.91 / 2.94
  *                              walk liftNorm 0.031 / 0.091   run liftNorm 0.346 / 0.499
- *   → flipHz 跨轮次稳定（walk ≤1.91 / run ≥2.22）→ 主判据，阈值 2.1
+ *   → flipHz 跨轮次稳定（walk ≤1.91 / run ≥2.22）→ 主判据，阈值 2.05
  *   → liftNorm 跨轮次波动 3~5 倍 → 只作辅助
  *
  * 合成模型：

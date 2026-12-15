@@ -46,6 +46,28 @@
       this._charFrame = 0;             // 动画帧计数
       this._particles = [];            // 命中特效粒子
 
+      // 2D 立绘角色（替代 3D）
+      this._avatarGender = 'male';       // 'male' | 'female'
+      this._avatarImgs = {};             // { male: Image, female: Image }
+      this._avatarReady = false;         // 两张立绘是否都已加载
+      this._skeleton = null;             // 最新骨架 landmarks（可选，用于整体跟随）
+      // 新玩法：动作触碰点位奖励
+      this._pointMode = !!(MF.usePointRewards && MF.RewardPoints);
+      this._rewardCanvas = null;
+      this._pointPhaseIndex = -1;
+      if (MF.RewardPoints) {
+        MF.RewardPoints.onReward = (info) => this.onPointReward(info);
+        MF.RewardPoints.onMiss = (action, hint) => {
+          if (MF.Voice && typeof MF.Voice.pointMiss === 'function') MF.Voice.pointMiss(action, hint);
+        };
+        MF.RewardPoints.onWrongPoint = (action) => {
+          if (MF.Voice && typeof MF.Voice.wrongPoint === 'function') MF.Voice.wrongPoint(action);
+        };
+      }
+      this._avatarSmoothX = 0;           // 平滑后的水平偏移
+      this._avatarSmoothY = 0;           // 平滑后的竖直偏移
+      this._avatarSmoothScale = 1;       // 平滑后的缩放
+
       // 横版跑酷状态
       this.scrollX = 0;                // 跑道滚动距离
       this.baseSpeed = 300;            // 基础速度 px/s
@@ -63,6 +85,33 @@
       this._last3Warned = false;       // 本段是否已播报「最后3秒」，防止逐帧重复
 
       this._tick = this._tick.bind(this);
+    }
+
+    /** 预加载 2D 立绘（透明 PNG），替换 3D 角色 */
+    initAvatarImages() {
+      if (this._avatarReady) return;
+      const load = (src, key) => new Promise(res => {
+        const img = new Image();
+        img.onload = () => { this._avatarImgs[key] = img; res(); };
+        img.onerror = () => { console.warn('[Game] 立绘加载失败:', src); res(); };
+        img.src = src;
+      });
+      Promise.all([
+        load('assets/avatar-male.png', 'male'),
+        load('assets/avatar-female.png', 'female'),
+      ]).then(() => {
+        this._avatarReady = !!(this._avatarImgs.male && this._avatarImgs.female);
+      });
+    }
+
+    /** 设置角色性别（进入游戏前调用） */
+    setAvatarGender(g) {
+      this._avatarGender = g === 'female' ? 'female' : 'male';
+    }
+
+    /** 接收骨架数据（由 main 的骨架循环每帧推送） */
+    setSkeleton(landmarks) {
+      this._skeleton = landmarks || null;
     }
 
     /** 加载关卡：支持 levelId(string) 或 level 对象（每日挑战用） */
@@ -101,6 +150,13 @@
       this.countdownRemain = 3;
       this.countdownPhase = 0;
       this._last3Warned = false;
+      // 新玩法：每关重置点位状态
+      this._pointMode = !!(MF.usePointRewards && MF.RewardPoints);
+      this._pointPhaseIndex = -1;
+      if (this._pointMode) {
+        MF.RewardPoints.reset();
+        this._rewardCanvas = document.getElementById('reward-canvas');
+      }
     }
 
     /** 开始：3-2-1 倒计时 → 游戏中 */
@@ -131,6 +187,8 @@
     feedAction(actionType, confidence, duration) {
       if (this.state !== STATE.PLAYING) return;
       this._activeAction = actionType;
+      // 新玩法：feedAction 只做动作指示，计分改由 RewardPoints 触碰事件驱动。
+      if (this._pointMode) return;
 
       const seg = this._currentSegment();
       if (!seg) return;
@@ -215,56 +273,54 @@
           if (this._airTimer <= 0) this._inAir = false;
         }
 
-        // 障碍生成（根据滚动距离）
-        this.obstacleSpawnTimer -= dt;
-        if (this.obstacleSpawnTimer <= 0) {
-          const roll = Math.random();
-          if (roll < 0.6) this.obstacles.push({ type: 'block', z: 1.0 });
-          else if (roll < 0.85) this.obstacles.push({ type: 'low', z: 1.0 }); // 矮障碍 需跳过
-          else this.obstacles.push({ type: 'tall', z: 1.0 }); // 高障碍 需蹲下
-          this.obstacleSpawnTimer = 2.5 + Math.random() * 2;
-        }
-        this.gemSpawnTimer -= dt;
-        if (this.gemSpawnTimer <= 0) {
-          this.gems.push({ z: 1.0, yOffset: Math.random() < 0.5 ? 0.05 : 0.2 });
-          this.gemSpawnTimer = 1.5 + Math.random() * 1.5;
-        }
-
-        // 传送门（每次 segment 换时随机生成一个，代表这个阶段的终点）
-        if (!this.portal || this.portal.seg !== this.segmentIndex) {
-          this.portal = { z: 2.0 + Math.random() * 0.5, seg: this.segmentIndex };
-        }
-
-        // 障碍/宝石向玩家移动（z=1.0 是远处，z=0.0 是玩家脚下）
-        const projRate = (spd * dt) / 800;  // 投影速率
-        this.obstacles.forEach(o => { o.z -= projRate; });
-        this.obstacles = this.obstacles.filter(o => o.z > -0.2);
-        this.gems.forEach(g => { g.z -= projRate; });
-        this.gems = this.gems.filter(g => g.z > -0.2);
-        if (this.portal) this.portal.z -= projRate;
-
-        // 碰撞检测（当 z 接近 0 时）
-        this.obstacles = this.obstacles.filter(o => {
-          if (o.z > 0.02 && o.z < 0.12) {
-            // 玩家判定：如果在跳跃中 + 障碍不是 tall → 跳过了
-            const jumpedOver = this._inAir && o.type !== 'tall';
-            const duckedUnder = !this._inAir && o.type === 'tall' && (this._charPose === 'squat');
-            if (!jumpedOver && !duckedUnder) {
-              if (this.combo > 0 && MF.Voice) MF.Voice.hitObstacle();
-              this.combo = 0;
-              this._spawnHitParticles(true);
+        if (!this._pointMode) {
+          // 旧玩法：障碍生成（根据滚动距离）
+          this.obstacleSpawnTimer -= dt;
+          if (this.obstacleSpawnTimer <= 0) {
+            const roll = Math.random();
+            if (roll < 0.6) this.obstacles.push({ type: 'block', z: 1.0 });
+            else if (roll < 0.85) this.obstacles.push({ type: 'low', z: 1.0 });
+            else this.obstacles.push({ type: 'tall', z: 1.0 });
+            this.obstacleSpawnTimer = 2.5 + Math.random() * 2;
+          }
+          this.gemSpawnTimer -= dt;
+          if (this.gemSpawnTimer <= 0) {
+            this.gems.push({ z: 1.0, yOffset: Math.random() < 0.5 ? 0.05 : 0.2 });
+            this.gemSpawnTimer = 1.5 + Math.random() * 1.5;
+          }
+          if (!this.portal || this.portal.seg !== this.segmentIndex) {
+            this.portal = { z: 2.0 + Math.random() * 0.5, seg: this.segmentIndex };
+          }
+          const projRate = (spd * dt) / 800;
+          this.obstacles.forEach(o => { o.z -= projRate; });
+          this.obstacles = this.obstacles.filter(o => o.z > -0.2);
+          this.gems.forEach(g => { g.z -= projRate; });
+          this.gems = this.gems.filter(g => g.z > -0.2);
+          if (this.portal) this.portal.z -= projRate;
+          this.obstacles = this.obstacles.filter(o => {
+            if (o.z > 0.02 && o.z < 0.12) {
+              const jumpedOver = this._inAir && o.type !== 'tall';
+              const duckedUnder = !this._inAir && o.type === 'tall' && (this._charPose === 'squat');
+              if (!jumpedOver && !duckedUnder) {
+                if (this.combo > 0 && MF.Voice) MF.Voice.hitObstacle();
+                this.combo = 0;
+                this._spawnHitParticles();
+              }
             }
-          }
-          return o.z > -0.2;
-        });
-        this.gems = this.gems.filter(g => {
-          if (g.z > 0.02 && g.z < 0.1) {
-            this.score += 5;
-            this._spawnHitParticles(false);
-            return false;
-          }
-          return true;
-        });
+            return o.z > -0.2;
+          });
+          this.gems = this.gems.filter(g => {
+            if (g.z > 0.02 && g.z < 0.1) {
+              this.score += 5;
+              this._spawnHitParticles();
+              return false;
+            }
+            return true;
+          });
+        } else if (MF.RewardPoints) {
+          // 新玩法：奖励点由 currentSegment 决定，避免动作识别抖动漏判。
+          MF.RewardPoints.update(this._skeleton, seg ? seg.action : null, dt);
+        }
       }
 
       // 渲染（2D 场景 + 3D 角色叠加层）
@@ -287,6 +343,12 @@
       const segStart = this._segmentStartTime();
       this.segmentElapsed = this.elapsed - segStart;
 
+      // 新玩法：进入新阶段时点亮对应奖励点
+      if (this._pointMode && MF.RewardPoints && this._pointPhaseIndex !== this.segmentIndex) {
+        this._pointPhaseIndex = this.segmentIndex;
+        MF.RewardPoints.beginPhase(seg.action, seg.duration);
+      }
+
       // 快结束时语音提醒（最后 3 秒）
       // ⚠️ remain 用 Math.ceil，值为 3 会持续整整 1 秒（约 60 帧）。
       // 必须加一次性标记，否则每帧都入队一条「最后3秒」，把其它语音全部淹没。
@@ -297,6 +359,10 @@
       }
 
       if (this.segmentElapsed >= seg.duration) {
+        if (this._pointMode && MF.RewardPoints) {
+          const stats = MF.RewardPoints.finishPhase();
+          if (MF.Voice && typeof MF.Voice.phaseResult === 'function') MF.Voice.phaseResult(stats);
+        }
         this.segmentIndex += 1;
         this.segmentElapsed = 0;
         // 🔧 换段不用再重置防抖字段：计分去重改为按段号（_scoredSegs），天然互不影响
@@ -323,34 +389,43 @@
       this.state = STATE.RESULT;
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
+      if (this._rewardCanvas) this._rewardCanvas.classList.remove('active');
 
-      // 理想满分：每 segment 满分 combo 命中
-      const maxScore = this.level.sequence.reduce((s, seg, i) => {
-        const combo = Math.min(i + 1, 6);
-        const bonus = Math.min(combo - 1, 5) * 2;
-        return s + 10 + bonus;
-      }, 0);
-      const hitCount = this.hits.filter(h => h.ok).length;
-      const totalSegs = this.level.sequence.length;
-      // 🔧 完成率封顶（2026-12-05 真机通关验证发现）：
-      //   hitCount 按**事件**计数，而同段内理论上只计一次分，
-      //   但历史上（防抖被 'none' 打断时）同段可能计多次 → hitCount > totalSegs
-      //   → 结算页显示「完成率 111%」。这里按**段去重**统计并封顶，保证 ≤100%。
-      const hitSegs = new Set();
-      for (const h of this.hits) if (h.ok && h.seg != null) hitSegs.add(h.seg);
-      const hitSegCount = hitSegs.size;
-      const rate = totalSegs ? Math.min(1, hitSegCount / totalSegs) : 0;
-      let stars = 0;
-      if (rate >= 0.9) stars = 3;
-      else if (rate >= 0.7) stars = 2;
-      else if (rate >= 0.5) stars = 1;
+      let maxScore, hitCount, totalSegs, rate, stars;
+      if (this._pointMode && MF.RewardPoints) {
+        // 新玩法：按有效触碰次数结算
+        const finalStats = MF.RewardPoints.finishPhase();
+        if (MF.Voice && typeof MF.Voice.phaseResult === 'function' && finalStats.expected) {
+          MF.Voice.phaseResult(finalStats);
+        }
+        totalSegs = MF.RewardPoints.getExpectedTotal(this.level);
+        hitCount = MF.RewardPoints.getTotalHits();
+        rate = totalSegs ? Math.min(1, hitCount / totalSegs) : 0;
+        maxScore = totalSegs * 10 + Math.min(totalSegs, 5) * 5;
+        stars = rate >= 0.9 ? 3 : rate >= 0.7 ? 2 : rate >= 0.5 ? 1 : 0;
+      } else {
+        // 旧玩法：每段最多计一次分
+        maxScore = this.level.sequence.reduce((s, seg, i) => {
+          const combo = Math.min(i + 1, 6);
+          const bonus = Math.min(combo - 1, 5) * 2;
+          return s + 10 + bonus;
+        }, 0);
+        const eventCount = this.hits.filter(h => h.ok).length;
+        const hitSegs = new Set();
+        for (const h of this.hits) if (h.ok && h.seg != null) hitSegs.add(h.seg);
+        hitCount = hitSegs.size;
+        totalSegs = this.level.sequence.length;
+        rate = totalSegs ? Math.min(1, hitCount / totalSegs) : 0;
+        stars = rate >= 0.9 ? 3 : rate >= 0.7 ? 2 : rate >= 0.5 ? 1 : 0;
+        this._lastEventCount = eventCount;
+      }
 
       const result = {
         score: this.score,
         maxScore,
         stars,
-        hitCount: hitSegCount,
-        hitEventCount: hitCount,
+        hitCount,
+        hitEventCount: this._pointMode ? hitCount : (this._lastEventCount || hitCount),
         totalSegs,
         rate,
         duration: this.elapsed,
@@ -381,23 +456,24 @@
           combo: this.combo,
           inAir: this._inAir,
           progress: this.getProgress(),
+          // 新玩法（原地触碰点位）不需要向前延伸的跑道；旧玩法回退时才画
+          showRunway: !this._pointMode,
         });
       }
 
-      // 2. 跑酷场景元素（障碍/宝石/传送门）
-      if (this.state === STATE.PLAYING) {
+      // 2. 跑酷场景元素（旧玩法才有）
+      if (this.state === STATE.PLAYING && !this._pointMode) {
         this._renderRunwayObjects(w, h);
       }
 
-      // 3. 玩家阴影（地面投影）
-      if (MF.Scenes && MF.Scenes.drawPlayerShadow) {
+      // 3. 玩家阴影（地面投影）——旧玩法跑道上的投影；新玩法用居中 3D 角色，不再画
+      if (!this._pointMode && MF.Scenes && MF.Scenes.drawPlayerShadow) {
         MF.Scenes.drawPlayerShadow(this.ctx, w, h);
       }
 
-      // 4. 角色
-      // 3D 角色可用时隐藏 2D 角色（骨架实时驱动），否则回退 2D 预设动画
-      const a3 = MF.Avatar3D;
-      const use3D = a3 && a3.isEnabled() && a3._visible;
+      // 4. 角色（GLB/程序化 3D 启用时让位给各自的 WebGL 层；否则画 2D 立绘）
+      const glbOn = !!(MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible);
+      const use3D = glbOn || !!(MF.useAvatar3D && MF.Avatar3D && MF.Avatar3D.isEnabled() && MF.Avatar3D._visible);
       if (this.state === STATE.COUNTDOWN || this.state === STATE.PLAYING) {
         if (!use3D) this._drawCharacter(w, h);
       }
@@ -407,6 +483,20 @@
         this._drawCountdown(w, h);
       } else if (this.state === STATE.PLAYING) {
         this._drawParticles();
+      }
+
+      // 6. 新玩法：奖励点画在独立高层画布，保证不被 3D 角色遮挡
+      if (this._pointMode && MF.RewardPoints) {
+        if (!this._rewardCanvas) this._rewardCanvas = document.getElementById('reward-canvas');
+        const rc = this._rewardCanvas;
+        if (rc) {
+          if (this.state === STATE.PLAYING) {
+            rc.classList.add('active');
+            MF.RewardPoints.draw(rc, w, h);
+          } else {
+            rc.classList.remove('active');
+          }
+        }
       }
     }
 
@@ -596,21 +686,110 @@
       ctx.beginPath(); ctx.moveTo(0, h - 60); ctx.lineTo(w, h - 60); ctx.stroke();
     }
 
-    /** MovePlay 风格卡通小人（委托给 scenes.js） */
+    /** 角色绘制：优先用 2D 立绘（透明 PNG + 骨架/动作驱动），否则回退 2D 小人 */
     _drawCharacter(w, h) {
-      const pose = this._activeAction || this._charPose;
-      this._charFrame += 1;
-      if (MF.Scenes && MF.Scenes.drawCharacter) {
-        MF.Scenes.drawCharacter(this.ctx, w, h, pose,
-          this.level ? this.level.bgColor : '#4ade80',
-          this._charFrame);
+      const img = this._avatarImgs[this._avatarGender];
+      if (!this._avatarReady || !img) {
+        // 回退：原 2D 卡通小人
+        const pose = this._activeAction || this._charPose;
+        this._charFrame += 1;
+        if (MF.Scenes && MF.Scenes.drawCharacter) {
+          MF.Scenes.drawCharacter(this.ctx, w, h, pose,
+            this.level ? this.level.bgColor : '#4ade80', this._charFrame);
+        }
+        return;
       }
+      this._charFrame += 1;
+      const ctx = this.ctx;
+      const t = this._charFrame * 0.06;
+
+      // 基准：角色底部对齐阴影（h*0.95），高度约为画布的 0.62
+      const playerX = w * 0.25;
+      const baseY = h * 0.95;
+      const targetH = h * 0.62;
+      let drawH = targetH;
+      let drawW = drawH * (img.width / img.height);
+      let bobY = 0;
+      let scaleExtra = 1;
+      let rot = 0;
+      let offX = 0;
+
+      // 动作驱动（复用游戏状态）
+      const pose = this._activeAction || this._charPose;
+      const A = MF.Actions ? MF.Actions.ACTION : {};
+      if (pose === A.JUMP || this._inAir) {
+        bobY = -Math.abs(Math.sin(t * 1.6)) * 18 - 28;
+        scaleExtra = 1.04;
+        rot = Math.sin(t * 1.6) * 0.05;
+      } else if (pose === A.SQUAT) {
+        scaleExtra = 0.78;
+        bobY = 8;
+      } else if (pose === A.RUN || pose === A.WALK) {
+        bobY = -Math.abs(Math.sin(t * 2.2)) * 8;
+        rot = Math.sin(t * 2.2) * 0.03;
+      } else {
+        // idle 呼吸：极轻微起伏
+        bobY = -Math.sin(t * 0.8) * 3;
+      }
+
+      // 骨架整体跟随（可选）：肩宽→缩放，髋中点→左右偏移，肩线→倾斜
+      const lm = this._skeleton;
+      if (lm && lm[11] && lm[12] && lm[23] && lm[24]) {
+        const shL = lm[11], shR = lm[12], hipL = lm[23], hipR = lm[24];
+        const shoulderSpan = Math.abs(shR.x - shL.x);
+        // 归一化肩宽 0.15~0.45 → 缩放 0.9~1.15
+        const sk = Math.max(0.9, Math.min(1.15, 0.75 + shoulderSpan * 1.2));
+        scaleExtra *= sk;
+        // 髋中点相对画面中心的左右偏移
+        const hipMidX = (hipL.x + hipR.x) / 2;
+        const targetOff = (0.5 - hipMidX) * w * 0.5;  // 镜像：人右移画面左
+        this._avatarSmoothX += (targetOff - this._avatarSmoothX) * 0.15;
+        offX = this._avatarSmoothX;
+        // 肩线倾斜
+        const tilt = Math.atan2(shR.y - shL.y, shR.x - shL.x);
+        rot += (-tilt) * 0.5;
+      } else {
+        this._avatarSmoothX += (0 - this._avatarSmoothX) * 0.1;
+      }
+
+      drawH *= scaleExtra;
+      drawW *= scaleExtra;
+      const drawX = playerX + offX - drawW / 2;
+      const drawY = baseY - drawH + bobY;
+
+      ctx.save();
+      if (rot) {
+        // 绕底部中心旋转
+        ctx.translate(playerX + offX, baseY + bobY);
+        ctx.rotate(rot);
+        ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
+      } else {
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      }
+      ctx.restore();
+    }
+
+    /** 新玩法：奖励点触碰回调 —— 计分、连击、反馈统一入口 */
+    onPointReward(info) {
+      if (this.state !== STATE.PLAYING) return;
+      this.combo += 1;
+      const bonus = Math.min(this.combo - 1, 5) * 2;
+      const gain = 10 + bonus;
+      this.score += gain;
+      this._activeAction = info.action;
+      this._charPose = info.action;
+      this.hits.push({ action: info.action, ts: performance.now(), ok: true, seg: this.segmentIndex });
+      const x = (info.x || 0.5) * this.canvas.width;
+      const y = (info.y || 0.5) * this.canvas.height;
+      this._spawnHitParticles(x, y);
+      if (this.onHit) this.onHit(this.combo, this.score, info, gain);
+      if (MF.Voice && typeof MF.Voice.pointHit === 'function') MF.Voice.pointHit(this.combo, info.action);
     }
 
     /** 命中时的粒子爆炸特效 */
-    _spawnHitParticles() {
-      const cx = this.canvas.width / 2;
-      const cy = this.canvas.height / 2 - 60;
+    _spawnHitParticles(x, y) {
+      const cx = x != null ? x : this.canvas.width / 2;
+      const cy = y != null ? y : this.canvas.height / 2 - 60;
       const color = this.level ? this.level.bgColor : '#4ade80';
       for (let i = 0; i < 20; i++) {
         const angle = (Math.PI * 2 * i) / 20;

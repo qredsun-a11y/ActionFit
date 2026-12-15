@@ -15,7 +15,7 @@
  *   3) 校准页上摄像头一直在跑、基线已校准 → 直接做动作验证
  *   4) 每个动作前复查活性（running / lm 是否在更新），掉线立即报错而不是静默出 0
  *
- * 结果：2026-12-05 真机 8/8 PASS（armstretch 184 / leftrase 189 / rightraise 184 /
+ * 结果：2026-12-05 真机 8/8 PASS（armstretch 184 / leftraise 189 / rightraise 184 /
  *       bothraise 160 / walk 161 / run 168 / jump 64 / squat 91）
  */
 const fs = require('fs');
@@ -25,7 +25,7 @@ const wd = (t, ms = 12000) => Promise.race([t, new Promise((_, j) => setTimeout(
 
 const ACTIONS = [
   { key: 'armstretch', label: '手臂伸展（双臂水平打开）', voice: '请把双臂水平打开，伸展手臂' },
-  { key: 'leftrase',   label: '左臂上举（举你的左手，过肩）', voice: '请举起你的左手，超过肩膀' },
+  { key: 'leftraise',   label: '左臂上举（举你的左手，过肩）', voice: '请举起你的左手，超过肩膀' },
   { key: 'rightraise', label: '右臂上举（举你的右手，过肩）', voice: '请举起你的右手，超过肩膀' },
   { key: 'bothraise',  label: '双臂上举（双手都过肩）', voice: '请把双手都举过肩膀' },
   { key: 'walk',       label: '原地走（原地踏步，中等抬腿，节奏平稳）', voice: '请原地踏步走动，抬腿到中等高度，节奏平稳' },

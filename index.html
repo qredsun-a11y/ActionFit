@@ -53,6 +53,21 @@
         </div>
       </div>
 
+      <!-- 角色性别选择（进入游戏前选定，决定 3D 角色形象） -->
+      <div class="gender-picker" id="gender-picker">
+        <div class="gp-label">选择你的角色</div>
+        <div class="gp-options">
+          <button type="button" class="gp-option active" data-gender="male" aria-pressed="true">
+            <span class="gp-avatar gp-male">👦</span>
+            <span class="gp-name">男孩</span>
+          </button>
+          <button type="button" class="gp-option" data-gender="female" aria-pressed="false">
+            <span class="gp-avatar gp-female">👧</span>
+            <span class="gp-name">女孩</span>
+          </button>
+        </div>
+      </div>
+
       <div class="home-buttons">
         <button class="btn-primary" id="btn-start">🗺️ 开始神州闯关</button>
         <button class="btn-secondary" id="btn-calendar">📅 打卡日历</button>
@@ -209,6 +224,8 @@
         <canvas id="game-canvas"></canvas>
         <!-- 3D 角色层（WebGL 叠加，骨架实时驱动；不可用时自动隐藏回退 2D） -->
         <canvas id="three-canvas"></canvas>
+        <!-- 动作触碰奖励点层（盖在 3D 之上，避免被角色遮挡） -->
+        <canvas id="reward-canvas"></canvas>
         <!-- 当前识别到的动作提示 -->
         <div class="action-indicator" id="action-indicator">检测中…</div>
         <!-- 换段时的大字动作提示（中央弹出） -->
@@ -269,6 +286,20 @@
     </div>
   </section>
 
+  <!-- ESM 模块映射：GLB 精细 3D 角色（Soldier）用 importmap 加载 three ESM + GLTFLoader -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/"
+    }
+  }
+  </script>
+  <script type="module" src="js/avatar-glb.js"></script>
+
+  <!-- 多人姿态（B 方案）：Tasks Vision ESM 桥接，异步加载失败会自动回退 legacy pose -->
+  <script type="module" src="js/tasks-pose-bridge.js"></script>
+
   <!-- 脚本加载顺序：platform → actions → scenes/voice/levels/pose → game → main -->
   <script src="js/platform.js"></script>
   <script src="js/storage.js"></script>
@@ -276,8 +307,13 @@
   <script src="js/actions.js"></script>
   <script src="js/scenes.js"></script>
   <script src="js/voice.js"></script>
+  <script src="js/reward-points.js"></script>
   <script src="js/levels.js"></script>
+  <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
+  <script src="js/player-lock.js"></script>
   <script src="js/pose.js"></script>
+  <!-- B 方案多人适配器（依赖 pose.js 导出的 ActionDetector） -->
+  <script src="js/tasks-pose-adapter.js"></script>
   <!-- Three.js（本地自托管 UMD，r160；国内 CDN 间歇阻断） -->
   <script src="vendor/three/three.min.js"></script>
   <script src="js/three-avatar.js"></script>

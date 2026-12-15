@@ -226,7 +226,7 @@ async function main() {
 
   console.log('');
   console.log('真人联调观测台  |  端口 ' + PORT + '  |  采样 ' + SECONDS + ' 秒');
-  console.log('动作映射: run=原地跑 walk=原地走 jump=跳跃 squat=蹲 armstretch=手臂伸展 leftrase=左臂上举 rightraise=右手上举 bothraise=双臂上举');
+  console.log('动作映射: run=原地跑 walk=原地走 jump=跳跃 squat=蹲 armstretch=手臂伸展 leftraise=左臂上举 rightraise=右手上举 bothraise=双臂上举');
   console.log('命中口径: onAction（动作稳定 ≥300ms 的识别回调，不含吃宝石等非动作得分）');
   console.log('─'.repeat(96));
   console.log(pad('时间', 8) + pad('画面', 6) + pad('骨架', 16) + pad('识别动作', 14) +

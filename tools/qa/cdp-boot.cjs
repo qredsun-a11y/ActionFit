@@ -132,7 +132,16 @@ async function ensure(opt = {}) {
 
 /** 连接 CDP 并返回最小客户端 */
 async function connect(base = DEFAULT_BASE, opt = {}) {
-  const tabs = await (await fetch(base + '/json')).json();
+  // ⚠️ 手机 CDP 在屏幕熄灭 / Dozing 时 HTTP 端点会挂起不给响应。
+  //    fetch 默认无超时 → 验证脚本永久卡死（表现为 0 输出直到被 kill）。
+  //    这里加硬超时，让连接失败快速抛错而不是无限等待。
+  const ctl = AbortSignal.timeout(4000);
+  let tabs;
+  try {
+    tabs = await (await fetch(base + '/json', { signal: ctl })).json();
+  } catch (e) {
+    throw new Error('CDP /json 不可达（设备可能已息屏/离线）: ' + (e && e.message));
+  }
   const re = opt.urlMatch;
   let p = tabs.find(x => x.type === 'page' && (!re || re.test(x.url)));
   if (!p) p = tabs.find(x => x.type === 'page');
