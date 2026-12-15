@@ -25,11 +25,46 @@
     pose: null,        // MediaPipePoseAdapter 实例
     game: null,        // Game 实例
     _hudTimer: null,
+    gender: 'male',    // 角色性别（'male' | 'female'），进入游戏前选定
+    GENDER_KEY: 'motionfit_gender',
 
     init() {
+      // 读取已保存的性别选择（决定 2D 立绘角色）
+      try {
+        const saved = localStorage.getItem(this.GENDER_KEY);
+        if (saved === 'male' || saved === 'female') this.gender = saved;
+      } catch (e) {}
       // 初始化 Pose 和 Game
-      this.pose = new Pose.Pose();
+      // 多人方案 B：默认关（沿用稳定的单人 A）；URL ?multi=1 或 MF.useMultiPose=true 开启。
+      // B 内部在依赖/模型/浏览器不支持时会自动就地降级为 A，无需外部处理。
+      try {
+        const wantMulti = (typeof MF !== 'undefined' && MF.useMultiPose === true)
+          || /[?&]multi=1(?:&|$)/.test(location.search);
+        // Worker 灰度：默认关；?worker=1 或 MF.useWorkerPose=true 开启。仅对多人 B 方案生效。
+        const wantWorker = (typeof MF !== 'undefined' && MF.useWorkerPose === true)
+          || /[?&]worker=1(?:&|$)/.test(location.search);
+        if (wantMulti && MF.TasksPoseAdapter) {
+          this.pose = new MF.TasksPoseAdapter({ useWorker: wantWorker });
+          console.log('[App] 已启用多人姿态方案（' + (wantWorker ? 'Worker优先' : '同步推理') + '，失败自动回退单人）');
+        } else {
+          this.pose = new Pose.Pose();
+        }
+      } catch (e) {
+        console.warn('[App] 多人姿态初始化异常，回退单人:', e && e.message || e);
+        this.pose = new Pose.Pose();
+      }
+      // 主角丢失/被换人 → 语音提示重新校准
+      if (this.pose && typeof this.pose.setPlayerLostCallback === 'function') {
+        this.pose.setPlayerLostCallback(() => {
+          if (MF.Voice && typeof MF.Voice.pointMiss === 'function') {
+            MF.Voice.pointMiss(null, '请保持画面里只有你一个人');
+          }
+        });
+      }
       this.game = new Game();
+      // 2D 立绘角色：预加载并应用性别
+      if (typeof this.game.initAvatarImages === 'function') this.game.initAvatarImages();
+      if (typeof this.game.setAvatarGender === 'function') this.game.setAvatarGender(this.gender);
 
       // Pose 回调
       this.pose.setActionCallback((action, conf, dur) => {
@@ -51,7 +86,7 @@
       // Game 结果回调
       this.game.onResult = (result) => this._onGameResult(result);
       // Game 命中回调（娱乐化飘字）
-      this.game.onHit = (combo) => this._showHitPop(combo);
+      this.game.onHit = (combo, score, info, gain) => this._showHitPop(combo, gain);
 
       // Game canvas
       const gameCanvas = document.getElementById('game-canvas');
@@ -99,6 +134,31 @@
       };
       document.getElementById('btn-calendar').onclick = () => self.showCalendar();
 
+      // 首页角色性别选择（进入游戏前选定，决定 3D 角色形象）
+      document.querySelectorAll('.gp-option').forEach(btn => {
+        btn.onclick = () => {
+          const g = btn.getAttribute('data-gender') === 'female' ? 'female' : 'male';
+          self.gender = g;
+          // 更新按钮高亮
+          document.querySelectorAll('.gp-option').forEach(b => {
+            const on = b === btn;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          // 保存到本地，并同时应用到精细 3D 与 2D 立绘
+          try { localStorage.setItem(self.GENDER_KEY, g); } catch (e) {}
+          if (self.game && typeof self.game.setAvatarGender === 'function') {
+            self.game.setAvatarGender(g);
+          }
+          if (MF.useAvatar3D && MF.Avatar3D && typeof MF.Avatar3D.setGender === 'function') {
+            MF.Avatar3D.setGender(g);
+          }
+          if (MF.useGLBAvatar && MF.GLBAvatar && typeof MF.GLBAvatar.setGender === 'function') {
+            MF.GLBAvatar.setGender(g);
+          }
+        };
+      });
+
       // 所有返回按钮
       document.querySelectorAll('[data-back]').forEach(btn => {
         btn.onclick = () => {
@@ -127,9 +187,12 @@
       window.addEventListener('resize', () => {
         if (self.currentScreen === 'map') self._renderMap();
         if (self.currentScreen === 'game') {
+          const stage = document.getElementById('three-canvas').parentNode;
+          if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible) {
+            MF.GLBAvatar.resize(stage.clientWidth, stage.clientHeight);
+          }
           const a3 = MF.Avatar3D;
           if (a3 && a3.isEnabled() && a3._visible) {
-            const stage = document.getElementById('three-canvas').parentNode;
             a3.resize(stage.clientWidth, stage.clientHeight);
           }
         }
@@ -182,6 +245,13 @@
       } else {
         btnStart.textContent = '🗺️ 开始神州闯关';
       }
+
+      // 性别选择按钮高亮同步
+      document.querySelectorAll('.gp-option').forEach(b => {
+        const on = b.getAttribute('data-gender') === this.gender;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
 
       // 首页缩略地图（真实 GeoJSON Canvas）
       this._renderThumbMap();
@@ -1019,12 +1089,13 @@
     },
 
     /** 命中飘字反馈（combo 越高文案越夸张） */
-    _showHitPop(combo) {
+    _showHitPop(combo, gain) {
       const el = document.getElementById('hit-pop');
       if (!el) return;
-      el.textContent = combo >= 6 ? `🔥 ${combo} 连击！完美！`
-        : combo >= 3 ? `⚡ ${combo} 连击 +${10 + (combo - 1) * 2}`
-        : '+10 命中！';
+      const g = gain != null ? gain : 10 + Math.min(Math.max(combo - 1, 0), 5) * 2;
+      el.textContent = combo >= 6 ? `🔥 ${combo} 连击！+${g}`
+        : combo >= 3 ? `⚡ ${combo} 连击 +${g}`
+        : `+${g} 命中！`;
       el.classList.remove('show');
       void el.offsetWidth;
       el.classList.add('show');
@@ -1042,36 +1113,83 @@
     _skeletonLoop() {
       if (this.currentScreen !== 'game') return;
       this.pose.drawSkeleton();
-      // 骨架关键点 → 3D 角色（实时同步，非预设动画）
+      // 骨架关键点 → 驱动当前启用的角色方案
+      const lm = this.pose.lastLandmarks;
+      if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible && lm) {
+        MF.GLBAvatar.updateFromPose(lm);
+      }
       const a3 = MF.Avatar3D;
-      if (a3 && a3.isEnabled() && a3._visible && this.pose.lastLandmarks) {
-        a3.updateFromPose(this.pose.lastLandmarks);
+      if (MF.useAvatar3D && a3 && a3.isEnabled() && a3._visible && lm) {
+        a3.updateFromPose(lm);
+      }
+      if (this.game && typeof this.game.setSkeleton === 'function') {
+        this.game.setSkeleton(lm);
       }
       this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
     },
 
-    /** 初始化 3D 角色叠加层（WebGL 不可用时静默回退 2D） */
+    /** 角色层：优先 Soldier GLB 精细 3D → 回退程序化 3D → 回退 2D 立绘 */
     _initAvatar3D() {
       const a3 = MF.Avatar3D;
       const canvas = document.getElementById('three-canvas');
-      if (!a3 || !canvas) return;
-      if (!a3._renderer) {
-        if (!a3.init(canvas)) return;
+      const self = this;
+      // 立绘始终预加载（作为回退/对比）
+      if (this.game && typeof this.game.initAvatarImages === 'function') this.game.initAvatarImages();
+      if (this.game && typeof this.game.setAvatarGender === 'function') this.game.setAvatarGender(this.gender);
+      if (!canvas) return;
+
+      // B 方案：Soldier GLB（异步加载，ESM 模块）
+      if (MF.useGLBAvatar && MF.GLBAvatar) {
+        MF.GLBAvatar.setGender(this.gender);
+        const done = (ok) => {
+          if (ok) {
+            MF.GLBAvatar.reset();
+            const stage = canvas.parentNode;
+            MF.GLBAvatar.resize(stage.clientWidth, stage.clientHeight);
+            MF.GLBAvatar.setVisible(true);
+            canvas.style.display = '';
+            canvas.classList.add('active');
+            // 隐藏旧的程序化 3D 层
+            if (a3 && a3.isEnabled && a3.isEnabled()) a3.setVisible(false);
+          } else {
+            // 加载失败：回退 2D 立绘
+            MF.useGLBAvatar = false;
+            self._initAvatar3D();
+          }
+        };
+        const p = MF.GLBAvatar.init(canvas, this.gender);
+        if (p && typeof p.then === 'function') p.then(done);
+        return;
       }
-      a3.reset();
-      const stage = canvas.parentNode;
-      const w = stage.clientWidth, h = stage.clientHeight;
-      a3.resize(w, h);
-      a3.setVisible(true);
-      canvas.classList.add('active');
+
+      if (!a3) return;
+      if (MF.useAvatar3D) {
+        // 程序化精细 3D（旧 B 方案）
+        if (typeof a3.setGender === 'function') a3.setGender(this.gender);
+        if (!a3._renderer) { if (!a3.init(canvas)) { MF.useAvatar3D = false; } }
+        if (a3._renderer) {
+          a3.reset();
+          const stage = canvas.parentNode;
+          a3.resize(stage.clientWidth, stage.clientHeight);
+          a3.setVisible(true);
+          canvas.style.display = '';
+          canvas.classList.add('active');
+          return;
+        }
+      }
+      // 回退：隐藏 3D，用 2D 立绘
+      if (a3.isEnabled && a3.isEnabled()) a3.setVisible(false);
+      canvas.classList.remove('active');
+      canvas.style.display = 'none';
     },
 
     /** 隐藏 3D 层，回到 2D 场景 */
     _hideAvatar3D() {
       const a3 = MF.Avatar3D;
       const canvas = document.getElementById('three-canvas');
+      if (MF.GLBAvatar && typeof MF.GLBAvatar.setVisible === 'function') MF.GLBAvatar.setVisible(false);
       if (a3) a3.setVisible(false);
-      if (canvas) canvas.classList.remove('active');
+      if (canvas) { canvas.classList.remove('active'); canvas.style.display = 'none'; }
     },
 
     _stopHudTimer() {
