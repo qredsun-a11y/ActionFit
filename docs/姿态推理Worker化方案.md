@@ -1,6 +1,11 @@
 # 姿态推理 Worker 化方案
 
-> 状态：可行性已验证；正式 `js/pose-worker.js` 已就绪，**adapter 尚未接入**
+> **⚠️ 最终结论（2026-12-15 真机 A/B）：Worker 化方案失败，不建议启用。**
+> 对照组 `?multi=1` 稳定 frameHz 15.9；实验组 `?multi=1&worker=1` 仅 8.6、推理中位 103ms（同步为 ~58ms）。
+> 跨线程传帧 + Worker 独立 GPU context 的开销吃掉了主线程解放的收益；排除 GLB 竞争（停 GLB 渲染后帧率无回升）。
+> 开关默认关，保留作实验，不要开。要提升稳定性应换方向：降模型/降分辨率/跳帧/回退单人 A 的异步 send()。
+>
+> 状态：可行性验证 PASS（Worker 能跑），但**端到端性能失败**；adapter 已接入但默认关闭
 > 日期：2026-12-15
 > 关联实测脚本：`.screenshots/.tmp/measure-perf-competition.cjs`、`.screenshots/.tmp/measure-inference-cost.cjs`、`.screenshots/.tmp/verify-worker-pose.cjs`
 

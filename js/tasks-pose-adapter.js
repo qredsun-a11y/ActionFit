@@ -17,6 +17,10 @@
   const MF = global.MF = global.MF || {};
   const Platform = MF.Platform;
 
+  // Worker 内 importScripts 相对 Worker 脚本位置(/js/)解析，而 bridge 里的路径是相对文档(/)。
+  // 因此传给 Worker 的路径必须归一化为绝对 URL，否则 ./vendor/... 会错解析成 /js/vendor/...。
+  const toAbs = p => (!p || /^https?:\/\//i.test(p)) ? p : location.origin + '/' + String(p).replace(/^\.\//, '');
+
   const L = { NOSE: 0, LS: 11, RS: 12, LW: 15, RW: 16, LH: 23, RH: 24, LK: 25, RK: 26, LA: 27, RA: 28 };
 
   class TasksPoseAdapter {
@@ -186,8 +190,8 @@
         this._worker.postMessage({
           type: 'INIT',
           bundleUrl: base + '/vendor/mediapipe/tasks-vision/vision_bundle.js',
-          wasmPath: TV.wasmPath,
-          modelPath,
+          wasmPath: toAbs(TV.wasmPath),
+          modelPath: toAbs(modelPath),
           numPoses: this.numPoses,
           minConfidence: 0.5,
         });
