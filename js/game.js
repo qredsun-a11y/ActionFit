@@ -50,6 +50,9 @@
       this._avatarGender = 'male';       // 'male' | 'female'
       this._avatarImgs = {};             // { male: Image, female: Image }
       this._avatarReady = false;         // 两张立绘是否都已加载
+      // 3D 占位图（GLB 加载空窗期显示，与就绪后的 3D 角色外观一致，避免 2D 立绘闪现）
+      this._avatar3dImgs = {};           // { male: Image, female: Image }
+      this._avatar3dStarted = false;     // 占位图预加载防重标志
       this._skeleton = null;             // 最新骨架 landmarks（可选，用于整体跟随）
       // 新玩法：动作触碰点位奖励
       this._pointMode = !!(MF.usePointRewards && MF.RewardPoints);
@@ -87,18 +90,31 @@
       this._tick = this._tick.bind(this);
     }
 
-    /** 预加载 2D 立绘（透明 PNG），替换 3D 角色 */
+    /** 预加载 2D 立绘（透明 PNG）+ 3D 占位图（GLB 加载空窗期用） */
     initAvatarImages() {
+      // 3D 占位图独立预加载：立绘就绪（_avatarReady）后本函数会早退，占位图必须先于早退启动，
+      // 且有独立防重标志，避免每次调用重复加载
+      if (!this._avatar3dStarted) {
+        this._avatar3dStarted = true;
+        const load3d = (src, key) => new Promise(res => {
+          const img = new Image();
+          img.onload = () => { this._avatar3dImgs[key] = img; res(); };
+          img.onerror = () => { console.warn('[Game] 3D占位图加载失败:', src); res(); };
+          img.src = src;
+        });
+        load3d('assets/avatar-3d-male.png', 'male');
+        load3d('assets/avatar-3d-female.png', 'female');
+      }
       if (this._avatarReady) return;
-      const load = (src, key) => new Promise(res => {
+      const load = (src, key, store) => new Promise(res => {
         const img = new Image();
-        img.onload = () => { this._avatarImgs[key] = img; res(); };
+        img.onload = () => { store[key] = img; res(); };
         img.onerror = () => { console.warn('[Game] 立绘加载失败:', src); res(); };
         img.src = src;
       });
       Promise.all([
-        load('assets/avatar-male.png', 'male'),
-        load('assets/avatar-female.png', 'female'),
+        load('assets/avatar-male.png', 'male', this._avatarImgs),
+        load('assets/avatar-female.png', 'female', this._avatarImgs),
       ]).then(() => {
         this._avatarReady = !!(this._avatarImgs.male && this._avatarImgs.female);
       });
@@ -686,10 +702,13 @@
       ctx.beginPath(); ctx.moveTo(0, h - 60); ctx.lineTo(w, h - 60); ctx.stroke();
     }
 
-    /** 角色绘制：优先用 2D 立绘（透明 PNG + 骨架/动作驱动），否则回退 2D 小人 */
+    /** 角色绘制：GLB 加载期用 3D 占位图 → 2D 立绘（透明 PNG + 骨架/动作驱动）→ 回退 2D 小人 */
     _drawCharacter(w, h) {
-      const img = this._avatarImgs[this._avatarGender];
-      if (!this._avatarReady || !img) {
+      // GLB 空窗期（useGLBAvatar 且模型未就绪）优先画 3D 占位图，外观与就绪后 3D 角色一致
+      const glbLoading = !!(MF.useGLBAvatar && MF.GLBAvatar && !MF.GLBAvatar._ready);
+      const ph = glbLoading ? this._avatar3dImgs[this._avatarGender] : null;
+      const img = ph || this._avatarImgs[this._avatarGender];
+      if ((!this._avatarReady && !ph) || !img) {
         // 回退：原 2D 卡通小人
         const pose = this._activeAction || this._charPose;
         this._charFrame += 1;

@@ -238,11 +238,12 @@ const GLBAvatar = {
       // ⚠️ body 是整块蒙皮网格，visor 隐藏后模型自己的白色头盔仍在渲染——贴片必须
       //    放大到完全盖住模型头（模型头 bind pose 高约 0.27 世界单位，取 0.34 留余量），
       //    宽按贴图宽高比（立绘头含两侧头发，横向更宽）。
-      // 🔧 头部美化定标（2026-12-16，真机预览选型）：贴片高 0.29(原0.34太大)+中心上移
-      //    0.015，头身比例协调且完整盖住头盔；裁图收紧到 0.145(原0.175，去掉立绘自己的
-      //    衣领+肩甲，避免与3D护肩叠两层)后，脸占贴图比例变大 → 高度按
-      //    0.29×(0.145/0.175)≈0.24 补偿，保持选定的脸部视觉大小。实测 0.24 仍完整盖住头盔。
-      const headWorldH = 0.24;
+      // 🔧 头部美化定标（2026-12-16，真机预览选型）：裁图收紧到 0.145(原0.175，去掉立绘
+      //    自己的衣领+肩甲，避免与3D护肩叠两层)。
+      // 🔧 第2档定标（2026-12-16，3D占位图四档实测）：0.24 在静态正面视角下头顶/两侧
+      //    露出模型头盔（动态视角角度变化才不明显）→ 放大 1.15 倍 = 0.276 完全盖住；
+      //    同时中心上移 0.02（下巴衔接不变），与原 -0.02 下移抵消，位置回到测量原值。
+      const headWorldH = 0.276;
       const size = box.getSize(new THREE.Vector3());
       const ws = head.getWorldScale(new THREE.Vector3());
       const tex = this._headTexMale || this._headTexFemale;
@@ -250,9 +251,7 @@ const GLBAvatar = {
       this._headSpriteScale = new THREE.Vector3(
         (headWorldH * aspect) / ws.x, headWorldH / ws.y, 1
       );
-      // 中心位置微调（2026-12-16 真机四档实测 -0.02 最优）：裁图收紧后内容重心上移，
-      // +0.015 会造成头悬空露脖子；-0.02 下巴与护肩领口衔接自然，-0.03 会压到领口
-      this._headSpriteLocalPos.y -= 0.02 / ws.y;
+      // 中心位置：原始测量值即第2档最优（-0.02 下移被「盖头盔上移 0.02」抵消，见上）
     }
     if (!this._model || !this._bones['mixamorigHead']) return;
     // 两张头部贴图按需生成（立绘图片由 game.initAvatarImages 预加载）
