@@ -39,6 +39,9 @@ const GLBAvatar = {
   _model: null, _bones: {}, _rest: {}, _boneOrder: [],
   _canvas: null, _gender: 'male', _visible: false, _raf: null,
   _baseScale: 1, _modelBox: null, _modelCenter: null, _lastT: 0,
+  // 立绘头部贴片（方案2：用 2D 立绘头替换 GLB 面罩，身体保持 3D）
+  _headSprite: null, _visorMesh: null, _headTexMale: null, _headTexFemale: null,
+  _headSpriteLocalPos: null, _headSpriteScale: null,   // bind pose 下测量的缓存（测量与创建分离）
   // 根节点跟随与 bind 姿态对齐（见 updateFromPose）
   _baseModelPos: null, _rootRef: null, _rootSmooth: null, _armOffset: null, _lastHipRaw: null,
   _rootCalm: 0,
@@ -66,6 +69,28 @@ const GLBAvatar = {
 
   isReady() { return this._ready; },
   isFailed() { return this._failed; },
+
+  /** 从 2D 立绘裁出头部生成贴图（方案2：立绘头贴片）
+   *  立绘 706×1399，头部（含头发/脸/下巴）大致在 x:23%~77%, y:0~14.5%。
+   *  🔧 0.175→0.145（2026-12-16）：原裁图底部带进立绘自己的衣领+肩甲，和 3D 护肩
+   *     叠成两层肩甲很违和；收紧到下巴略下，只保留头部。
+   */
+  _makeHeadTexture(gender) {
+    const img = MF.App && MF.App.game && MF.App.game._avatarImgs && MF.App.game._avatarImgs[gender];
+    if (!img || !img.naturalWidth) return null;
+    try {
+      const c = document.createElement('canvas');
+      const sx = Math.round(img.naturalWidth * 0.23), sy = 0;
+      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.145);
+      c.width = sw; c.height = sh;
+      const g = c.getContext('2d');
+      g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.premultiplyAlpha = false;
+      return tex;
+    } catch (e) { console.warn('[GLBAvatar] 头部裁切失败:', e.message); return null; }
+  },
 
   /** 生成蓝白分块纹理（CanvasTexture） */
   _makeTexture(variant) {
@@ -100,6 +125,7 @@ const GLBAvatar = {
     const tex = female ? this._texFemale : this._texMale;
     this._bodyMats.forEach(m => { m.map = tex; m.color.set(0xffffff); m.needsUpdate = true; });
     if (this._visorMat) { this._visorMat.color.set(female ? 0x2f5fc4 : 0x1b3a86); this._visorMat.needsUpdate = true; }
+    this._refreshHeadSpriteTex();   // 方案2：头部贴片随性别切换
     // ⚠️ 必须保留模型归一化缩放：不能直接用 0.94/1.0 覆盖，否则 Soldier 会变成原始尺寸。
     if (this._model) { this._model.scale.setScalar(this._baseScale * (female ? 0.94 : 1.0)); }
   },
@@ -167,6 +193,7 @@ const GLBAvatar = {
         this._recordRest();
         this._refreshGenderLook();
         this._armOffset = this._calcBindOffset();
+        this._setupHeadSprite();   // 方案2：立绘头部贴片（图未就绪时会在渲染循环重试）
         this._ready = true; this._loading = false;
         this._startLoop();
         resolve(true);
@@ -187,11 +214,84 @@ const GLBAvatar = {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach(m => {
         const name = (m.name || '').toLowerCase();
-        if (name.includes('visor')) { this._visorMat = m; m.metalness = 0.6; m.roughness = 0.25; }
+        if (name.includes('visor')) {
+          this._visorMat = m; m.metalness = 0.6; m.roughness = 0.25;
+          this._visorMesh = o;   // 保留引用，方案2 用立绘头部贴片替换时隐藏它
+        }
         else { this._bodyMats.push(m); m.metalness = 0.22; m.roughness = 0.5; }
         m.needsUpdate = true;
       });
     });
+  },
+
+  /** 方案2：用立绘头部贴片(Sprite)替换 GLB 面罩，身体保持 3D 不动 */
+  _setupHeadSprite() {
+    // 首次调用时（GLB 加载完成 = bind pose 时刻）先测量缓存：头骨骼局部坐标 + 缩放。
+    // 立绘晚到走重试路径时骨骼可能已被重定向旋转，worldToLocal 会算错，必须用缓存。
+    if (this._headSpriteLocalPos == null) {
+      const head = this._bones['mixamorigHead'];
+      if (!head || !this._visorMesh) return;
+      this._model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(this._visorMesh);   // bind pose 的脸位置
+      const wc = box.getCenter(new THREE.Vector3());
+      this._headSpriteLocalPos = head.worldToLocal(wc.clone());
+      // ⚠️ body 是整块蒙皮网格，visor 隐藏后模型自己的白色头盔仍在渲染——贴片必须
+      //    放大到完全盖住模型头（模型头 bind pose 高约 0.27 世界单位，取 0.34 留余量），
+      //    宽按贴图宽高比（立绘头含两侧头发，横向更宽）。
+      // 🔧 头部美化定标（2026-12-16，真机预览选型）：贴片高 0.29(原0.34太大)+中心上移
+      //    0.015，头身比例协调且完整盖住头盔；裁图收紧到 0.145(原0.175，去掉立绘自己的
+      //    衣领+肩甲，避免与3D护肩叠两层)后，脸占贴图比例变大 → 高度按
+      //    0.29×(0.145/0.175)≈0.24 补偿，保持选定的脸部视觉大小。实测 0.24 仍完整盖住头盔。
+      const headWorldH = 0.24;
+      const size = box.getSize(new THREE.Vector3());
+      const ws = head.getWorldScale(new THREE.Vector3());
+      const tex = this._headTexMale || this._headTexFemale;
+      const aspect = tex && tex.image.width ? (tex.image.width / tex.image.height) : 1.88;   // 新裁图 ≈381/203
+      this._headSpriteScale = new THREE.Vector3(
+        (headWorldH * aspect) / ws.x, headWorldH / ws.y, 1
+      );
+      // 中心位置微调（2026-12-16 真机四档实测 -0.02 最优）：裁图收紧后内容重心上移，
+      // +0.015 会造成头悬空露脖子；-0.02 下巴与护肩领口衔接自然，-0.03 会压到领口
+      this._headSpriteLocalPos.y -= 0.02 / ws.y;
+    }
+    if (!this._model || !this._bones['mixamorigHead']) return;
+    // 两张头部贴图按需生成（立绘图片由 game.initAvatarImages 预加载）
+    if (!this._headTexMale) this._headTexMale = this._makeHeadTexture('male');
+    if (!this._headTexFemale) this._headTexFemale = this._makeHeadTexture('female');
+    // 立绘可能还没加载完（异步），此时不建 sprite；_refreshGenderLook 会在图到位后重试
+    if (!this._headTexMale && !this._headTexFemale) return;
+    if (!this._headSprite) {
+      // depthTest:false + 高 renderOrder：贴片始终画在 3D 身体之上（模型自己的头
+      // 藏在贴片后面），这是 2D 头 + 3D 身混搭的必要取舍。
+      const mat = new THREE.SpriteMaterial({ map: this._headTexMale, transparent: true, depthWrite: false, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      sprite.name = 'AvatarHeadSprite';
+      sprite.renderOrder = 999;
+      // ⚠️ 蒙皮网格陷阱：Box3.setFromObject(visor) 永远返回 bind pose 包围盒（蒙皮变形
+      //    只在 GPU），不能用它做每帧跟随——会把贴片按死在 bind pose 的脸位置（角色
+      //    转身后那是在身体背面，被挡住）。正确做法：挂 head 骨骼，位置随骨骼自动走。
+      // ⚠️ 骨骼缩放陷阱：Mixamo head 骨骼世界缩放恒为 ≈0.01，local 尺寸要除以它换算
+      //    （×150），否则贴片要么巨大要么不可见。缩放换算在上方测量阶段完成。
+      // 位置/缩放用 bind pose 缓存值，重试路径（骨骼已被驱动）也安全。
+      this._bones['mixamorigHead'].add(sprite);
+      sprite.position.copy(this._headSpriteLocalPos);
+      sprite.scale.copy(this._headSpriteScale);
+      this._headSprite = sprite;
+      if (this._visorMesh) this._visorMesh.visible = false;   // 隐藏原面罩，避免穿帮
+    }
+    this._refreshHeadSpriteTex();
+  },
+
+  /** 按当前性别更新头部贴片贴图 */
+  _refreshHeadSpriteTex() {
+    if (!this._headSprite) return;
+    const tex = this._gender === 'female' ? this._headTexFemale : this._headTexMale;
+    if (tex && this._headSprite.material.map !== tex) {
+      this._headSprite.material.map = tex;
+      this._headSprite.material.needsUpdate = true;
+    }
+    this._headSprite.visible = !!tex;
+    if (this._visorMesh) this._visorMesh.visible = !tex;   // 无贴图时回退显示原面罩
   },
 
   /** 记录 bind pose：每根骨骼的世界四元数 + 指向子骨骼的世界方向 */
@@ -478,9 +578,13 @@ const GLBAvatar = {
 
   _startLoop() {
     if (this._raf) return;
+    let retryTick = 0;
     const tick = (t) => {
       this._raf = requestAnimationFrame(tick);
       if (!this._visible || !this._renderer) return;
+      // 立绘异步加载：sprite 未建成时每 30 帧重试一次，图片到位后自动挂上
+      // （贴片挂 head 骨骼，位置随骨骼自动跟随，无需每帧手动更新——蒙皮网格包围盒不可靠）
+      if (!this._headSprite && (++retryTick % 30 === 0)) this._setupHeadSprite();
       this._renderer.render(this._scene, this._camera);
     };
     this._raf = requestAnimationFrame(tick);
