@@ -253,9 +253,13 @@ const GLBAvatar = {
       );
       // 中心位置：原始测量值即第2档最优（-0.02 下移被「盖头盔上移 0.02」抵消，见上）
       // 🔧 世界锚定偏移（2026-12-16 手机真机晃动诊断）：骨骼局部偏移会被头骨骼旋转带歪
-      //    （身体倾斜/晃动时贴片甩出头部，dx 偏差达 14cm+），改为记录 bind pose 下
-      //    「贴片中心 − 头骨骼原点」的世界偏移，渲染循环每帧按此世界偏移锚定。
-      this._headSpriteWorldOffset = wc.clone().sub(head.getWorldPosition(new THREE.Vector3()));
+      //    （身体倾斜/晃动时贴片甩出头部，dx 偏差达 14cm+），改为渲染循环每帧按固定
+      //    世界偏移锚定。
+      // 🔧 锚点修正（2026-12-16 二次诊断）：直接复用 bind pose 测量的世界偏移有 z 残留
+      //    （T-pose 面朝 -z 时 visor 中心在头骨骼原点 -z 方向 0.146），驱动后模型正面
+      //    朝相机，贴片被锚到头的「世界后方」，正面靠置顶渲染掩盖，倾斜/晃动即脱节。
+      //    修正为纯上方偏移 headWorldH*0.43≈0.119（头骨骼原点=脖子，头中心在其正上方）。
+      this._headSpriteWorldOffset = new THREE.Vector3(0, headWorldH * 0.43, 0);
     }
     if (!this._model || !this._bones['mixamorigHead']) return;
     // 两张头部贴图按需生成（立绘图片由 game.initAvatarImages 预加载）
