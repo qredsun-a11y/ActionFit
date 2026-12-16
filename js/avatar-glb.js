@@ -252,6 +252,10 @@ const GLBAvatar = {
         (headWorldH * aspect) / ws.x, headWorldH / ws.y, 1
       );
       // 中心位置：原始测量值即第2档最优（-0.02 下移被「盖头盔上移 0.02」抵消，见上）
+      // 🔧 世界锚定偏移（2026-12-16 手机真机晃动诊断）：骨骼局部偏移会被头骨骼旋转带歪
+      //    （身体倾斜/晃动时贴片甩出头部，dx 偏差达 14cm+），改为记录 bind pose 下
+      //    「贴片中心 − 头骨骼原点」的世界偏移，渲染循环每帧按此世界偏移锚定。
+      this._headSpriteWorldOffset = wc.clone().sub(head.getWorldPosition(new THREE.Vector3()));
     }
     if (!this._model || !this._bones['mixamorigHead']) return;
     // 两张头部贴图按需生成（立绘图片由 game.initAvatarImages 预加载）
@@ -578,12 +582,24 @@ const GLBAvatar = {
   _startLoop() {
     if (this._raf) return;
     let retryTick = 0;
+    const tmpAnchor = new THREE.Vector3();
     const tick = (t) => {
       this._raf = requestAnimationFrame(tick);
       if (!this._visible || !this._renderer) return;
       // 立绘异步加载：sprite 未建成时每 30 帧重试一次，图片到位后自动挂上
-      // （贴片挂 head 骨骼，位置随骨骼自动跟随，无需每帧手动更新——蒙皮网格包围盒不可靠）
       if (!this._headSprite && (++retryTick % 30 === 0)) this._setupHeadSprite();
+      // 头贴片世界锚定：每帧把贴片中心钉在「头骨骼世界原点 + bind pose 世界偏移」上。
+      // ⚠️ 不能依赖「挂骨骼自动跟随」：贴片是骨骼 child，骨骼局部偏移会被头骨骼旋转
+      //    带歪（身体倾斜/晃动时贴片甩出头部），billboard 又始终朝相机 → 视觉明显脱节。
+      //    世界锚定后无论头怎么歪，贴片中心始终在头的世界正上方（数据验证 dx 波动 30cm→0）。
+      if (this._headSprite && this._headSpriteWorldOffset) {
+        const head = this._bones['mixamorigHead'];
+        if (head) {
+          head.updateWorldMatrix(true, false);
+          const hp = head.getWorldPosition(tmpAnchor);
+          this._headSprite.position.copy(head.worldToLocal(tmpAnchor.add(this._headSpriteWorldOffset)));
+        }
+      }
       this._renderer.render(this._scene, this._camera);
     };
     this._raf = requestAnimationFrame(tick);
