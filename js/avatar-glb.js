@@ -81,8 +81,9 @@ const GLBAvatar = {
     try {
       const c = document.createElement('canvas');
       const sx = Math.round(img.naturalWidth * 0.23), sy = 0;
-      // 🔧 取消矩形底色填充，改用扩容裁剪高度取立绘自带脖子（0.145→0.158），保留原图透明通道
-      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.158);
+      // 🔧 回退裁剪到 0.145（0.158 取到的是立绘自带围巾，不是脖子，很违和）。
+      //    脖子改由 3D 圆柱几何体补充（见 _setupHeadSprite 的 _neckMesh）。
+      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.145);
       c.width = sw; c.height = sh;
       const g = c.getContext('2d');
       g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
@@ -242,17 +243,15 @@ const GLBAvatar = {
       // 🔧 头部美化定标（2026-12-16，真机预览选型）：裁图收紧到 0.145(原0.175，去掉立绘
       //    自己的衣领+肩甲，避免与3D护肩叠两层)。
       // 🔧 第2档定标（2026-12-16）：0.276 完全盖住头盔（静态正面）。
-      // 🔧 脖子优化（2026-12-16）：sh 0.145→0.158，利用立绘自带脖子衔接，无矩形底色
-      const headWorldH = 0.276 * (0.158 / 0.145);
+      // 🔧 回到 0.145 定标：headWorldH=0.276 完全盖住头盔
+      const headWorldH = 0.276;
       const size = box.getSize(new THREE.Vector3());
       const ws = head.getWorldScale(new THREE.Vector3());
       const tex = this._headTexMale || this._headTexFemale;
-      const aspect = tex && tex.image.width ? (tex.image.width / tex.image.height) : (0.54 / 0.158 * 706 / 1399);
+      const aspect = tex && tex.image.width ? (tex.image.width / tex.image.height) : 1.88;
       this._headSpriteScale = new THREE.Vector3(
         (headWorldH * aspect) / ws.x, headWorldH / ws.y, 1
       );
-      // 贴片下移：利用立绘自带颈部过渡遮挡结合部
-      this._headSpriteLocalPos.y -= 0.015 / ws.y;
       // 🔧 世界锚定偏移（2026-12-16 手机真机晃动诊断）：骨骼局部偏移会被头骨骼旋转带歪
       //    （身体倾斜/晃动时贴片甩出头部，dx 偏差达 14cm+），改为渲染循环每帧按固定
       //    世界偏移锚定。
@@ -281,6 +280,23 @@ const GLBAvatar = {
       mesh.position.copy(this._headSpriteLocalPos);
       this._headSprite = mesh;   // 复用原字段名保持兼容
       if (this._visorMesh) this._visorMesh.visible = false;   // 隐藏原面罩，避免穿帮
+
+      // 🔧 3D 脖子（2026-12-16 方案A）：立绘下巴到机甲护肩之间补一段肤色圆柱，
+      //    解决「头直接长在护肩上」的断层。挂在 head 骨骼下随头部一起动。
+      //    上细下粗(0.85→1.0)模拟脖颈到肩根的过渡；顶端贴 head 原点，向下延伸。
+      //    世界尺寸换算到骨骼局部要除以 head 骨骼世界缩放（≈0.01）。
+      try {
+        const neckGeo = new THREE.CylinderGeometry(0.85, 1.0, 1, 14, 1);
+        const neckMat = new THREE.MeshBasicMaterial({ color: 0xf2c8a8, side: THREE.DoubleSide });
+        const neck = new THREE.Mesh(neckGeo, neckMat);
+        neck.name = 'AvatarNeckMesh';
+        const nws = this._bones['mixamorigHead'].getWorldScale(new THREE.Vector3());
+        const neckR = 0.07, neckH = 0.16;   // 世界半径/高度
+        neck.scale.set(neckR / nws.x, neckH / nws.y, neckR / nws.z);
+        neck.position.set(0, -neckH / 2 / nws.y, 0);   // 顶端贴 head 原点，向下延伸
+        this._bones['mixamorigHead'].add(neck);
+        this._neckMesh = neck;
+      } catch (e) { console.warn('[GLBAvatar] 3D脖子创建失败:', e.message); }
     }
     this._refreshHeadSpriteTex();
   },
