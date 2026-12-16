@@ -268,22 +268,17 @@ const GLBAvatar = {
     // 立绘可能还没加载完（异步），此时不建 sprite；_refreshGenderLook 会在图到位后重试
     if (!this._headTexMale && !this._headTexFemale) return;
     if (!this._headSprite) {
-      // depthTest:false + 高 renderOrder：贴片始终画在 3D 身体之上（模型自己的头
-      // 藏在贴片后面），这是 2D 头 + 3D 身混搭的必要取舍。
-      const mat = new THREE.SpriteMaterial({ map: this._headTexMale, transparent: true, depthWrite: false, depthTest: false });
-      const sprite = new THREE.Sprite(mat);
-      sprite.name = 'AvatarHeadSprite';
-      sprite.renderOrder = 999;
-      // ⚠️ 蒙皮网格陷阱：Box3.setFromObject(visor) 永远返回 bind pose 包围盒（蒙皮变形
-      //    只在 GPU），不能用它做每帧跟随——会把贴片按死在 bind pose 的脸位置（角色
-      //    转身后那是在身体背面，被挡住）。正确做法：挂 head 骨骼，位置随骨骼自动走。
-      // ⚠️ 骨骼缩放陷阱：Mixamo head 骨骼世界缩放恒为 ≈0.01，local 尺寸要除以它换算
-      //    （×150），否则贴片要么巨大要么不可见。缩放换算在上方测量阶段完成。
-      // 位置/缩放用 bind pose 缓存值，重试路径（骨骼已被驱动）也安全。
-      this._bones['mixamorigHead'].add(sprite);
-      sprite.position.copy(this._headSpriteLocalPos);
-      sprite.scale.copy(this._headSpriteScale);
-      this._headSprite = sprite;
+      // depthTest:false + 高 renderOrder：贴片始终画在 3D 身体之上。
+      // 改用 PlaneGeometry 3D 面片替代 Sprite：解决 Billboard 始终朝相机导致的晃动/倾斜时视觉脱节。
+      const geom = new THREE.PlaneGeometry(1, 1);
+      const mat = new THREE.MeshBasicMaterial({ map: this._headTexMale, transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.name = 'AvatarHeadMesh';
+      mesh.renderOrder = 999;
+      this._bones['mixamorigHead'].add(mesh);
+      mesh.scale.copy(this._headSpriteScale);
+      mesh.position.copy(this._headSpriteLocalPos);
+      this._headSprite = mesh;   // 复用原字段名保持兼容
       if (this._visorMesh) this._visorMesh.visible = false;   // 隐藏原面罩，避免穿帮
     }
     this._refreshHeadSpriteTex();
@@ -586,24 +581,11 @@ const GLBAvatar = {
   _startLoop() {
     if (this._raf) return;
     let retryTick = 0;
-    const tmpAnchor = new THREE.Vector3();
     const tick = (t) => {
       this._raf = requestAnimationFrame(tick);
       if (!this._visible || !this._renderer) return;
-      // 立绘异步加载：sprite 未建成时每 30 帧重试一次，图片到位后自动挂上
+      // 立绘异步加载：face mesh 未建成时每 30 帧重试一次，图片到位后自动挂上
       if (!this._headSprite && (++retryTick % 30 === 0)) this._setupHeadSprite();
-      // 头贴片世界锚定：每帧把贴片中心钉在「头骨骼世界原点 + bind pose 世界偏移」上。
-      // ⚠️ 不能依赖「挂骨骼自动跟随」：贴片是骨骼 child，骨骼局部偏移会被头骨骼旋转
-      //    带歪（身体倾斜/晃动时贴片甩出头部），billboard 又始终朝相机 → 视觉明显脱节。
-      //    世界锚定后无论头怎么歪，贴片中心始终在头的世界正上方（数据验证 dx 波动 30cm→0）。
-      if (this._headSprite && this._headSpriteWorldOffset) {
-        const head = this._bones['mixamorigHead'];
-        if (head) {
-          head.updateWorldMatrix(true, false);
-          const hp = head.getWorldPosition(tmpAnchor);
-          this._headSprite.position.copy(head.worldToLocal(tmpAnchor.add(this._headSpriteWorldOffset)));
-        }
-      }
       this._renderer.render(this._scene, this._camera);
     };
     this._raf = requestAnimationFrame(tick);
