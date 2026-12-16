@@ -81,12 +81,10 @@ const GLBAvatar = {
     try {
       const c = document.createElement('canvas');
       const sx = Math.round(img.naturalWidth * 0.23), sy = 0;
-      // 🔧 增加裁剪高度 0.145→0.165：多截取脖子区域，用于衔接 3D 护肩断层
-      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.165);
+      // 🔧 取消矩形底色填充，改用扩容裁剪高度取立绘自带脖子（0.145→0.158），保留原图透明通道
+      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.158);
       c.width = sw; c.height = sh;
       const g = c.getContext('2d');
-      // 背景色填充过渡（提取颈部皮肤色 #f7d5c8）
-      g.fillStyle = '#f7d5c8'; g.fillRect(0, 0, sw, sh);
       g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -243,18 +241,18 @@ const GLBAvatar = {
       //    宽按贴图宽高比（立绘头含两侧头发，横向更宽）。
       // 🔧 头部美化定标（2026-12-16，真机预览选型）：裁图收紧到 0.145(原0.175，去掉立绘
       //    自己的衣领+肩甲，避免与3D护肩叠两层)。
-      // 🔧 第2档定标（2026-12-16，3D占位图四档实测）：0.24 在静态正面视角下头顶/两侧
-      //    露出模型头盔（动态视角角度变化才不明显）→ 放大 1.15 倍 = 0.276 完全盖住；
-      //    同时中心上移 0.02（下巴衔接不变），与原 -0.02 下移抵消，位置回到测量原值。
-      const headWorldH = 0.276;
+      // 🔧 第2档定标（2026-12-16）：0.276 完全盖住头盔（静态正面）。
+      // 🔧 脖子优化（2026-12-16）：sh 0.145→0.158，利用立绘自带脖子衔接，无矩形底色
+      const headWorldH = 0.276 * (0.158 / 0.145);
       const size = box.getSize(new THREE.Vector3());
       const ws = head.getWorldScale(new THREE.Vector3());
       const tex = this._headTexMale || this._headTexFemale;
-      const aspect = tex && tex.image.width ? (tex.image.width / tex.image.height) : 1.88;   // 新裁图 ≈381/203
+      const aspect = tex && tex.image.width ? (tex.image.width / tex.image.height) : (0.54 / 0.158 * 706 / 1399);
       this._headSpriteScale = new THREE.Vector3(
         (headWorldH * aspect) / ws.x, headWorldH / ws.y, 1
       );
-      // 中心位置：原始测量值即第2档最优（-0.02 下移被「盖头盔上移 0.02」抵消，见上）
+      // 贴片下移：利用立绘自带颈部过渡遮挡结合部
+      this._headSpriteLocalPos.y -= 0.015 / ws.y;
       // 🔧 世界锚定偏移（2026-12-16 手机真机晃动诊断）：骨骼局部偏移会被头骨骼旋转带歪
       //    （身体倾斜/晃动时贴片甩出头部，dx 偏差达 14cm+），改为渲染循环每帧按固定
       //    世界偏移锚定。
@@ -262,7 +260,7 @@ const GLBAvatar = {
       //    （T-pose 面朝 -z 时 visor 中心在头骨骼原点 -z 方向 0.146），驱动后模型正面
       //    朝相机，贴片被锚到头的「世界后方」，正面靠置顶渲染掩盖，倾斜/晃动即脱节。
       //    修正为纯上方偏移 headWorldH*0.43≈0.119（头骨骼原点=脖子，头中心在其正上方）。
-      this._headSpriteWorldOffset = new THREE.Vector3(0, headWorldH * 0.43, 0);
+      this._headSpriteWorldOffset = new THREE.Vector3(0, headWorldH * 0.4, 0);
     }
     if (!this._model || !this._bones['mixamorigHead']) return;
     // 两张头部贴图按需生成（立绘图片由 game.initAvatarImages 预加载）
