@@ -81,9 +81,12 @@ const GLBAvatar = {
     try {
       const c = document.createElement('canvas');
       const sx = Math.round(img.naturalWidth * 0.23), sy = 0;
-      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.145);
+      // 🔧 增加裁剪高度 0.145→0.165：多截取脖子区域，用于衔接 3D 护肩断层
+      const sw = Math.round(img.naturalWidth * 0.54), sh = Math.round(img.naturalHeight * 0.165);
       c.width = sw; c.height = sh;
       const g = c.getContext('2d');
+      // 背景色填充过渡（提取颈部皮肤色 #f7d5c8）
+      g.fillStyle = '#f7d5c8'; g.fillRect(0, 0, sw, sh);
       g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
