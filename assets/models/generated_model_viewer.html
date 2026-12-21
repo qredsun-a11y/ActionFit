@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>生成的头部模型</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/three.module.js",
+      "three/addons/": "/vendor/three/"
+    }
+  }
+  </script>
+  <style>
+    html,body{margin:0;height:100%;background:#232838;color:#e8ecf6;font-family:system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}
+    .wrap{height:100%;display:flex;flex-direction:column}
+    header{padding:12px 20px;font-size:17px;font-weight:600;border-bottom:1px solid #38405a;flex:none}
+    #stage{flex:1;position:relative;min-height:0}
+    canvas{display:block;width:100%;height:100%;cursor:grab}
+    canvas:active{cursor:grabbing}
+    .hint{padding:8px 20px;font-size:13px;color:#aab3cc;flex:none}
+    #status{position:absolute;left:16px;top:14px;font-size:14px;color:#cdd6ee;background:#1c2233cc;padding:6px 12px;border-radius:6px;pointer-events:none}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>根据 head-crop-male.png 生成的头部模型 · 已去除脖子及以下</header>
+    <div id="stage"><div id="status">正在加载模型…</div></div>
+    <div class="hint">按住拖动旋转 · 滚轮缩放 · 双击重置视角</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/GLTFLoader.js';
+
+    const stage = document.getElementById('stage');
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(stage.clientWidth, stage.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    stage.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x232838);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+    const d1 = new THREE.DirectionalLight(0xffffff, 2.4); d1.position.set(1.5, 2.5, 2.5); scene.add(d1);
+    const d2 = new THREE.DirectionalLight(0x99bbff, 1.1); d2.position.set(-2, 1, -1.5); scene.add(d2);
+
+    const camera = new THREE.PerspectiveCamera(35, stage.clientWidth/stage.clientHeight, 0.01, 100);
+    // 球面坐标：绕模型中心(0,0.40,0) 观察
+    const target = new THREE.Vector3(0, 0, 0);
+    let theta = 0, phi = Math.PI/2 - 0.05, radius = 2.1;
+    function placeCamera() {
+      camera.position.set(
+        target.x + radius*Math.sin(phi)*Math.sin(theta),
+        target.y + radius*Math.cos(phi),
+        target.z + radius*Math.sin(phi)*Math.cos(theta)
+      );
+      camera.lookAt(target);
+    }
+    placeCamera();
+
+    // 简易轨道交互
+    let dragging = false, lx = 0, ly = 0;
+    const cv = renderer.domElement;
+    cv.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      theta -= (e.clientX - lx) * 0.008;
+      phi   -= (e.clientY - ly) * 0.008;
+      phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi));
+      lx = e.clientX; ly = e.clientY; placeCamera();
+    });
+    cv.addEventListener('pointerup', e => { dragging = false; cv.releasePointerCapture(e.pointerId); });
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      radius = Math.max(0.6, Math.min(4, radius * (1 + Math.sign(e.deltaY)*0.08)));
+      placeCamera();
+    }, { passive: false });
+    cv.addEventListener('dblclick', () => { theta = 0; phi = Math.PI/2 - 0.05; radius = 2.1; placeCamera(); });
+
+    new GLTFLoader().load('/assets/models/head-no-neck.glb', (gltf) => {
+      const root = gltf.scene;
+      // node 绕 X +90°：局部 z∈[-0.8,0] → 世界高度 0~0.8，下移 0.40 居中
+      root.position.y = -0.40;
+      scene.add(root);
+      status.style.display = 'none';
+    }, (e) => {
+      status.textContent = '加载中… ' + (e.total ? Math.round(e.loaded/e.total*100)+'%' : '');
+    }, (err) => {
+      status.textContent = '模型加载失败：' + (err && err.message ? err.message : '未知错误');
+      console.error(err);
+    });
+
+    addEventListener('resize', () => {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      camera.aspect = w/h; camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    (function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); })();
+  </script>
+</body>
+</html>

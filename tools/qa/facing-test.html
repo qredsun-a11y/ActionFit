@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8">
+<script type="importmap">
+{"imports":{"three":"../../vendor/three/three.module.js","three/addons/":"../../vendor/three/"}}
+</script>
+</head>
+<body style="margin:0">
+<script type="module">
+// 朝向测试：相机放 +Z（=屏幕侧）看模型正面；?side=back 则放 -Z 看背面。
+// 游戏约定（js/avatar-glb.js）：模型面朝 +Z，相机在 +Z。
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/GLTFLoader.js';
+const q = new URLSearchParams(location.search);
+const side = q.get('side') || 'front';
+const modelPath = q.get('m') || '/assets/models/new_head.glb';
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(640, 640);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x334455);
+scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+const d = new THREE.DirectionalLight(0xffffff, 2.0); d.position.set(2, 4, 5); scene.add(d);
+const cam = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+new GLTFLoader().load(modelPath, gltf => {
+  const obj = gltf.scene;
+  scene.add(obj);
+  const box = new THREE.Box3().setFromObject(obj);
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3());
+  const dist = Math.max(s.x, s.y, s.z) * 2.0;
+  cam.position.set(c.x, c.y, c.z + (side === 'front' ? dist : -dist));
+  cam.lookAt(c);
+  renderer.render(scene, cam);
+  window.__ready = true;
+}, undefined, e => { window.__err = String(e && e.message || e); window.__ready = true; });
+</script>
+</body>
+</html>

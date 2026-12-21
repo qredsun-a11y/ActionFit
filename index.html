@@ -141,6 +141,9 @@
     <div class="game-wrap" data-level-bg="">
       <!-- 📋 任务卡（开局前显示） -->
       <div id="mission-card" class="mission-card hidden">
+        <div class="card-back-row">
+          <button class="btn-back" data-back="map">← 返回地图</button>
+        </div>
         <div class="mc-header">
           <span class="mc-emoji" id="mc-emoji">🏝️</span>
           <div class="mc-title">
@@ -158,6 +161,9 @@
 
       <!-- 📷 骨架校准（真人匹配步骤） -->
       <div id="calibrate-card" class="calibrate-card hidden">
+        <div class="card-back-row">
+          <button class="btn-back" data-back="map">← 返回地图</button>
+        </div>
         <div class="cal-header">
           <div class="cal-title">📷 骨架校准</div>
           <div class="cal-sub">请让摄像头看到你的全身，站在 1.5~2 米外</div>
@@ -258,7 +264,8 @@
       <div class="result-buttons">
         <button class="btn-secondary" id="btn-retry">🔁 再来一次</button>
         <button class="btn-primary" id="btn-next">➡️ 下一关</button>
-        <button class="btn-secondary" id="btn-home">🏠 返回地图</button>
+        <button class="btn-secondary" id="btn-home">🗺️ 返回地图</button>
+        <button class="btn-secondary" data-back="home">🏠 返回首页</button>
       </div>
     </div>
   </section>

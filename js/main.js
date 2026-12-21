@@ -112,6 +112,30 @@
       // 默认不启动 pose（省资源），进关卡时才启动
     },
 
+    /**
+     * 把唯一的摄像头 video 幂等搬进目标容器。
+     * 全局始终只有一个 video 消费 MediaStream（防 Android Chrome 解码竞争）。
+     * 清理容器里残留的旧 video（srcObject 已空的黑屏元素会盖住新视频）。
+     * @param {Element} container 目标容器（.cal-preview / .stage）
+     * @param {HTMLVideoElement} video pose.video
+     * @param {string} id 目标 id（cal-video / video）
+     */
+    _mountPoseVideo(container, video, id) {
+      if (!container || !video) return;
+      // 移除容器内除目标 video 外的其它 video（重试残留）
+      container.querySelectorAll('video').forEach((v) => {
+        if (v !== video) v.remove();
+      });
+      if (video.parentNode !== container || video.id !== id) {
+        container.insertBefore(video, container.firstChild);
+        video.id = id;
+      }
+      video.style.cssText = '';
+      video.muted = true; video.playsInline = true;
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    },
+
     // ---------- 屏幕切换 ----------
     switchScreen(name) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -772,6 +796,9 @@
 
     /** 从任务卡进入骨架校准（共用 this.pose，摄像头只开一次） */
     async _enterCalibrate() {
+      // 代次令牌：返回/退出时递增，令本轮所有异步回调（onPose/自动开始/跳过定时器）失效，
+      // 避免"返回地图后旧定时器仍触发 goGame 误启动关卡"这类串场。
+      const token = (this._calToken = (this._calToken || 0) + 1);
       const mc = document.getElementById('mission-card');
       const cc = document.getElementById('calibrate-card');
       mc.classList.add('hidden');
@@ -819,32 +846,24 @@
         return;
       }
 
-      // 把摄像头画面显示到 cal-video（镜像）
-      // 🔧 真机踩坑：**不能把 pose.video.srcObject 再赋给 cal-video** ——
+      // 把摄像头画面显示到校准预览（镜像）
+      // 🔧 真机踩坑：**不能把 pose.video.srcObject 再赋给另一个 video** ——
       //   同一 MediaStream 被两个 video 元素消费时，Android Chrome 上会有解码/纹理资源竞争。
-      //   修法：**把 pose.video 本体搬进 cal-video 的位置**（DOM 节点移动），
+      //   修法：**把 pose.video 本体搬进 .cal-preview 容器**（DOM 节点移动），
       //   全局始终只有一个 video 消费该流。移动后需强制 play（iOS 必需）。
-      const calVideo = document.getElementById('cal-video');
-      if (pose.video) {
-        if (pose.video !== calVideo) {
-          // 用 pose.video 替换 cal-video 占位（保持同一元素，不新建消费者）
-          calVideo.parentNode.replaceChild(pose.video, calVideo);
-          pose.video.id = 'cal-video';
-          pose.video.style.cssText = '';   // 清掉 platform 里用于"隐身"的样式
-        }
-        pose.video.muted = true; pose.video.playsInline = true;
-        // 🔧 强制 play（iOS 上 video 进 DOM 后必须重 play）
-        const playPromise = pose.video.play();
-        if (playPromise && playPromise.catch) playPromise.catch(() => {});
-      }
+      // ★ 修复"再试一次"失效：原实现依赖 DOM 里存在 #cal-video 占位并 replaceChild，
+      //   但首次进关卡后 pose.video 被改名 #video 搬到 stage，占位已不存在；重试时
+      //   getElementById('cal-video') 返回 null → calVideo.parentNode 抛 TypeError，
+      //   中断整个校准初始化（骨架 canvas 未绑定、onPose 未设置 → 识别不到骨架）。
+      //   改为以稳定的 .cal-preview 容器为锚，幂等地搬移 pose.video，不依赖占位 id。
+      const calPreview = document.querySelector('#calibrate-card .cal-preview');
+      this._mountPoseVideo(calPreview, pose.video, 'cal-video');
 
-      // 骨架 canvas
-      // ⚠️ calVideo 变量此时可能已被上面的 replaceChild 换掉（指向脱离 DOM 的旧节点），
-      //    取尺寸必须用当前 DOM 里真正的 cal-video。
-      const liveCalVideo = document.getElementById('cal-video') || calVideo;
+      // 骨架 canvas：尺寸取当前 DOM 里真正在预览中的 pose.video（不再依赖 #cal-video 占位）
+      const liveCalVideo = document.querySelector('#calibrate-card .cal-preview video') || pose.video;
       const skCanvas = document.getElementById('cal-skeleton-canvas');
-      skCanvas.width = liveCalVideo.clientWidth || 300;
-      skCanvas.height = liveCalVideo.clientHeight || 400;
+      skCanvas.width = (liveCalVideo && liveCalVideo.clientWidth) || 300;
+      skCanvas.height = (liveCalVideo && liveCalVideo.clientHeight) || 400;
       pose.setSkeletonCanvas(skCanvas);
 
       // 骨架绘制循环
@@ -865,7 +884,7 @@
       const calBtnText = document.getElementById('cal-btn-text');
 
       pose.onPose = (landmarks, ts) => {
-        if (calibrated) return;
+        if (calibrated || token !== this._calToken) return;
         if (!landmarks || !landmarks[11]) return;
         const visibleCount = landmarks.filter(p => (p.visibility || 0) > 0.3).length;
         const bodyScore = visibleCount / landmarks.length;
@@ -917,7 +936,7 @@
 
       // 开始闯关（不再 stop 摄像头，直接切到游戏）
       const goGame = () => {
-        if (calibrated) return;
+        if (calibrated || token !== this._calToken) return;
         calibrated = true;
         if (autoStartTimer) { clearTimeout(autoStartTimer); autoStartTimer = null; }
         pose.onPose = null;
@@ -927,8 +946,9 @@
         this._startLevel();
       };
       calBtn.onclick = goGame;
-      // 5 秒后如果还没校准成功，允许跳过（避免卡死）
+      // 8 秒后如果还没校准成功，允许跳过（避免卡死）
       setTimeout(() => {
+        if (token !== this._calToken) return;
         if (!calibrated && calBtn.disabled) {
           calBtn.disabled = false;
           calBtn.classList.add('ready');
@@ -962,24 +982,12 @@
         if (!pose.running) {
           await pose.start();
         }
-        // 把 pose.video 显示到页面上的 #video 位置
-        // 🔧 注意：这里是 **DOM 节点移动**（同一个 video 元素换位置），不是新建消费者 ——
-        //   与校准页的 srcObject 复制不同，不会引发「同一 MediaStream 被两个 video 消费」
-        //   的解码竞争。移动后需强制 play（iOS 必须）。
-        const poseVideo = pose.video;
-        if (poseVideo) {
-          const host = document.getElementById('video');
-          if (host && host.parentNode && host !== poseVideo) {
-            poseVideo.id = 'video';
-            poseVideo.playsInline = true;
-            poseVideo.muted = true;
-            host.replaceWith(poseVideo);
-          }
-          // 🔧 关键修复：video 进 DOM 后强制 play（iOS 必须）
-          poseVideo.style.display = '';
-          const p = poseVideo.play();
-          if (p && p.catch) p.catch(() => {});
-        }
+        // 把 pose.video 搬回游戏 stage（DOM 节点移动，同一个元素，不新建消费者）
+        // ★ 修复"再试一次"失效：原实现依赖 #video 占位并 host.replaceWith，
+        //   重试时该占位已被移除 → host 为 null → video 没被搬回 stage、游戏画面无摄像头。
+        //   改为以稳定的 .stage 容器为锚，幂等搬移，并把 video 放到层叠最底（摄像头背景）。
+        const stage = document.querySelector('#screen-game .stage');
+        this._mountPoseVideo(stage, pose.video, 'video');
         pose.setSkeletonCanvas(poseCanvas);
       } catch (e) {
         console.error('[StartLevel] pose 失败:', e);
@@ -990,6 +998,13 @@
 
       // Game
       this.game.loadLevel(levelId, gameCanvas);
+      // ★ 锁定站位（必须在 loadLevel 之后：loadLevel 会 RewardPoints.reset() 清掉 _layout）。
+      //   用当前真人骨架固定奖励点锚点/scale + 活动区域中心，八动作全程不动。
+      this._zonePaused = false;
+      if (MF.RewardPoints && typeof MF.RewardPoints.lockLayout === 'function') {
+        const locked = MF.RewardPoints.lockLayout(pose.lastLandmarks);
+        console.log('[StartLevel] lockLayout=' + locked + ' scale=' + (MF.RewardPoints._scale || 1));
+      }
       // 3D 角色叠加层（WebGL 不可用时自动回退 2D）
       this._initAvatar3D();
       if (MF.Voice) MF.Voice.ready(lv && lv.name);
@@ -1113,18 +1128,62 @@
     _skeletonLoop() {
       if (this.currentScreen !== 'game') return;
       this.pose.drawSkeleton();
-      // 骨架关键点 → 驱动当前启用的角色方案
       const lm = this.pose.lastLandmarks;
-      if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible && lm) {
-        MF.GLBAvatar.updateFromPose(lm);
+      const game = this.game;
+      const rp = MF.RewardPoints;
+      const gs = game ? game.state : null;
+      const inGame = gs === 'countdown' || gs === 'playing' || gs === 'paused';
+
+      // ── 活动区域看门（2026-12-21）───────────────────────────────────
+      // 双脚踝离开校准站位 → 暂停时间线 + 模型回待机 + 语音；回框 → 自动恢复。
+      // 摄像头与骨架检测全程不停，否则无法检测真人是否回来。
+      if (inGame && rp && lm && lm.length && rp._layout) {
+        const inside = rp.inZone(lm);
+        rp._zoneInside = inside;
+        if (!inside && gs !== 'paused') {
+          // 出框边沿：暂停 + 模型回站立待机 + 语音
+          if (game.pause && game.pause()) {
+            this._zonePaused = true;
+            if (MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady()) {
+              MF.GLBAvatar.reset();   // 骨骼回 bind + 恢复 idle，模型站定
+            }
+            const a3 = MF.Avatar3D;
+            if (MF.useAvatar3D && a3 && a3.isEnabled && a3.isEnabled() && typeof a3.reset === 'function') a3.reset();
+            if (MF.Voice) MF.Voice.speak('请回到活动区域', { priority: 'high', rate: 1.0 });
+          }
+        } else if (inside && gs === 'paused' && this._zonePaused) {
+          // 回框边沿：恢复时间线 + 语音（模型下一帧起继续跟随）
+          if (game.resume && game.resume()) {
+            this._zonePaused = false;
+            if (MF.Voice) MF.Voice.speak('欢迎回来，继续', { priority: 'high', rate: 1.0 });
+          }
+        }
       }
-      const a3 = MF.Avatar3D;
-      if (MF.useAvatar3D && a3 && a3.isEnabled() && a3._visible && lm) {
-        a3.updateFromPose(lm);
+
+      // 暂停期间不喂骨架给模型（模型保持待机姿态）；判定已在 game._tick 冻结
+      const syncModel = gs !== 'paused';
+      if (syncModel && lm) {
+        if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible) {
+          MF.GLBAvatar.updateFromPose(lm);
+        }
+        const a3 = MF.Avatar3D;
+        if (MF.useAvatar3D && a3 && a3.isEnabled() && a3._visible) {
+          a3.updateFromPose(lm);
+        }
       }
-      if (this.game && typeof this.game.setSkeleton === 'function') {
-        this.game.setSkeleton(lm);
+      if (game && typeof game.setSkeleton === 'function') {
+        game.setSkeleton(lm);
       }
+
+      // 暂停时 game.render 不跑，这里手动刷新 reward-canvas 让活动区域框变红提示
+      if (gs === 'paused' && rp) {
+        const rc = document.getElementById('reward-canvas');
+        if (rc) {
+          rc.classList.add('active');
+          rp.draw(rc, rc.clientWidth || window.innerWidth, rc.clientHeight || window.innerHeight);
+        }
+      }
+
       this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
     },
 
@@ -1198,8 +1257,13 @@
     },
 
     _stopPoseIfRunning() {
+      // 递增校准代次令牌：使进行中的校准回调/自动开始/跳过定时器全部失效，
+      // 防止"返回地图/退出后旧定时器触发 goGame 误启动关卡"。
+      this._calToken = (this._calToken || 0) + 1;
+      this._zonePaused = false;
+      if (this._calSkeletonLoopId) { cancelAnimationFrame(this._calSkeletonLoopId); this._calSkeletonLoopId = null; }
+      if (this.pose) { this.pose.onPose = null; try { this.pose.stop(); } catch (e) {} }
       this._stopHudTimer();
-      if (this.pose) { try { this.pose.stop(); } catch (e) {} }
       if (this.game) { this.game.stop(); }
     },
 

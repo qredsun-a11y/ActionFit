@@ -15,6 +15,7 @@
     IDLE: 'idle',
     COUNTDOWN: 'countdown',
     PLAYING: 'playing',
+    PAUSED: 'paused',   // 真人离开活动区域：时间线冻结，恢复后从原处继续
     RESULT: 'result',
   };
 
@@ -175,6 +176,32 @@
       }
     }
 
+    /**
+     * 暂停时间线（真人离开活动区域）。
+     * 只冻结计时与动作判定，不关摄像头、不停 rAF —— 看门逻辑仍需逐帧检测真人是否回来。
+     * 记录暂停起点，resume 时用暂停时长平移 startTime，保证 elapsed 连续不跳变。
+     */
+    pause() {
+      if (this.state !== STATE.PLAYING && this.state !== STATE.COUNTDOWN) return false;
+      this._pausedFrom = this.state;
+      this._pauseStart = performance.now();
+      this.state = STATE.PAUSED;
+      this._lastTick = this._pauseStart;
+      return true;
+    }
+
+    /** 恢复时间线（真人返回活动区域） */
+    resume() {
+      if (this.state !== STATE.PAUSED) return false;
+      const pausedMs = performance.now() - (this._pauseStart || performance.now());
+      this.startTime += pausedMs;   // 平移起点 → elapsed 从冻结处继续
+      this.state = this._pausedFrom || STATE.PLAYING;
+      this._lastTick = performance.now();
+      this._pausedFrom = null;
+      this._pauseStart = 0;
+      return true;
+    }
+
     /** 开始：3-2-1 倒计时 → 游戏中 */
     start() {
       if (!this.level) return;
@@ -234,18 +261,20 @@
     }
 
     /** 外部触发跳跃（识别到 jump 动作时调用） */
-    triggerJump() {
-      if (this.state !== STATE.PLAYING) return;
-      if (!this._inAir) {
-        this._inAir = true;
-        this._airTimer = 0.75;  // 腾空时间
-      }
+triggerJump() {
+    if (this.state !== STATE.PLAYING) return;
+    if (!this._inAir) {
+      this._inAir = true;
+      this._airTimer = 0.75;  // 腾空时间
+      this._jumpStartY = this._charY || 0;  // 记录跳跃前 Y 位置
     }
+  }
 
     /** 外部触发蹲下（识别到 squat 动作时调用，松手自动恢复） */
     triggerSquat() {
       if (this.state !== STATE.PLAYING) return;
-      // 让动作指示器里已有的 squat 姿态维持即可
+      this._isSquatting = true;
+      this._squatStartY = this._charY || 0;  // 记录蹲下前 Y 位置
     }
 
     /** 主循环 */
@@ -254,6 +283,12 @@
       // 负 dt 会让倒计时倒退、多播一个「4」。钳到非负。
       const dt = Math.max(0, (now - this._lastTick) / 1000);
       this._lastTick = now;
+
+      if (this.state === STATE.PAUSED) {
+        // 真人离开活动区域：时间线冻结，不推进 elapsed、不判定、不滚动。
+        // rAF 继续跑只是为让看门逻辑（main._skeletonLoop）能检测真人回来并 resume。
+        return;
+      }
 
       if (this.state === STATE.COUNTDOWN) {
         this.countdownRemain -= dt;
@@ -282,12 +317,6 @@
         else if (seg && seg.action === MF.Actions.ACTION.JUMP) speedMul = 1.0;
         const spd = this.baseSpeed * diffMul * speedMul;
         this.scrollX += spd * dt;
-
-        // 跳跃计时
-        if (this._inAir) {
-          this._airTimer -= dt;
-          if (this._airTimer <= 0) this._inAir = false;
-        }
 
         if (!this._pointMode) {
           // 旧玩法：障碍生成（根据滚动距离）
@@ -337,6 +366,39 @@
           // 新玩法：奖励点由 currentSegment 决定，避免动作识别抖动漏判。
           MF.RewardPoints.update(this._skeleton, seg ? seg.action : null, dt);
         }
+
+        // ============================================================
+        // 跳跃 / 下蹲：角色垂直位移（2026-12-21 重写）
+        // ----------------------------------------------------------
+        // ★ 重要结论：3D 角色的跳跃/下蹲【不需要】人工垂直平移。
+        //   BONE_MAP 里 Spine 用 [髋→肩]、腿用 [髋→膝→踝] 驱动，
+        //   真人跳/蹲时 landmark 本身就在升降 → 骨骼旋转天然产生
+        //   「跳：整体上升」「蹲：身体下沉而脚留在原位」。
+        //   ★ 人工平移反而造成双重位移，且下蹲时会把脚也拖下去，
+        //     违反「下蹲时模型脚应该不动，身体下蹲」的要求。
+        //
+        //   所以这里【只记录状态】供 2D 立绘回退使用，不干预 3D 角色。
+        // ============================================================
+        if (this._inAir) {
+          this._airTimer -= dt;
+          if (this._airTimer <= 0) {
+            this._inAir = false;
+            this._jumpStartY = null;   // 落地：回到起始高度
+          }
+        }
+
+        // 下蹲状态：松手后复位
+        if (!this._isSquatting && this._squatStartY != null) {
+          this._isSquatting = false;
+          this._squatStartY = null;
+        }
+
+        // ★ 3D 角色不做人工垂直平移（骨骼驱动已天然实现）。
+        //   若将来需要（例如非真人体检模式），用 GLBAvatar.setVerticalOffset。
+        const glb = MF.GLBAvatar;
+        if (glb && typeof glb.setVerticalOffset === 'function') {
+          glb.setVerticalOffset(0);
+        }
       }
 
       // 渲染（2D 场景 + 3D 角色叠加层）
@@ -360,9 +422,14 @@
       this.segmentElapsed = this.elapsed - segStart;
 
       // 新玩法：进入新阶段时点亮对应奖励点
+      // ★ 把站立基线躯干高显式传给 RewardPoints，让它按体型缩放点位偏移/半径。
+      //   用 baseline（校准时的站立值）而非实时骨架：跳/蹲时实时 torsoH 会变，
+      //   逐帧重算缩放会让点位漂移。
       if (this._pointMode && MF.RewardPoints && this._pointPhaseIndex !== this.segmentIndex) {
         this._pointPhaseIndex = this.segmentIndex;
-        MF.RewardPoints.beginPhase(seg.action, seg.duration);
+        const det = MF.App && MF.App.pose && MF.App.pose.detector;
+        const torsoH = det && det.baseline ? det.baseline.torsoHeight : null;
+        MF.RewardPoints.beginPhase(seg.action, seg.duration, torsoH);
       }
 
       // 快结束时语音提醒（最后 3 秒）

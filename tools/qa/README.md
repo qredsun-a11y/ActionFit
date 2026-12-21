@@ -177,6 +177,8 @@ node tools/qa/replay-detector.cjs --expect=none
 | `verify-jump-target-gate.cjs` | 离线 | 跳跃段 squat/walk 混串是否为真缺陷：同一份真机数据 A/B 切换 targetAction | pass=7 fail=0（门控后 squat/walk=0） |
 | `verify-all-levels-scoring.cjs` | 离线 | **全 10 关计分链路通关**：虚拟时钟驱动真实 game.js 逐段命中→结算，分数对账 + combo 满分 | 120 项 PASS / 0 FAIL（10 关 × 12 项） |
 | `verify-game-scoring.cjs` | 离线 | 计分链路单元测试（同段去重、combo 封顶、stop 不改状态、完成率封顶） | pass=27 fail=0 |
+| `verify-point-layout.cjs` | 离线 | 奖励点布局多档校验：`--torsoH=0.133,0.221,0.35`；torso 锚点按躯干高缩放、ground 锚点保持原尺寸，验证站立不命中/动作可命中/分离度；含 bothraise 独立分开点位 | 三档全通过 |
+| `verify-point-rewards-live.cjs` | 真机 | 八动作奖励点检查：逐动作点亮点位 + 手动驱动 update/draw，记录 hits/expected/关节到点距离/缩放系数 | pass=8 total=8 |
 | `capture-gait-fixture.cjs` | 真机 | 采集多帧步态序列（`walk\|run\|jump`）→ 紧凑 fixture + 真机金标准，采完立即离线对账 | 帧数 ≥30 且重放与金标准一致 |
 | `capture-landmarks.cjs` | 采集 | 图片 → MediaPipe IMAGE 模式 → landmark fixture（含取景体检） | 33 landmarks + 取景 PASS |
 | `verify-actions-refactor.cjs` | headless | 动作单一数据源：模块常量一致性、UI 渲染、语音映射、无 JS 错误 | pass=12 fail=0 |
@@ -187,6 +189,10 @@ node tools/qa/replay-detector.cjs --expect=none
 | `capture-avatar-showcase.cjs` | headless | **全身立绘展示图**：隐藏 HUD/摄像头/2D 层、干净背景、拉近相机，输出 `.screenshots/.tmp/avatar-showcase.png`（gitignored）；同时在 `PREP` 打印 `neckGap/grow` | 耳朵/脚底完整入镜，neckGap≈0.02 |
 | `verify-all-actions-v5.cjs` | 真机 | 八动作全面验证：语音播报 + `onAction` 口径 + 全身入镜硬校验 + 链路活性检查 | pass=8 total=8 |
 | `reload-phone.cjs` | 真机 | 重载真机页面（**含 `Network.clearBrowserCache`**） | CHECK 打印已加载特性 |
+| `verify-navigation-and-video.cjs` | 真机 | 返回入口 + 视频搬移幂等 + y 驱动静态配置（ROOT_Y_GAIN>0/大死区/rootScreenBase）+ 返回实测 | 12 项 PASS / 0 FAIL |
+| `verify-retry-flow-e2e.cjs` | 真机 | "再试一次"端到端：两轮 进关卡→校准，验证第二轮无 TypeError（旧代码 cal-video 占位消失崩溃）、video/canvas/onPose 都正常 | 12 项 PASS / 0 FAIL |
+| `verify-squat-fix.cjs` | 真机 | 下蹲/跳跃体感修复（合成骨架，不占真人）：站立微抖脚底锁死、下蹲髋/上身下沉、跳跃鼻尖上抬、地面锚固定+低点可命中 | 7 项 PASS / 0 FAIL |
+| `verify-foot-anchor.cjs` | 真机 | ⚠️ 旧判据（ROOT_Y_GAIN=0 脚底零漂移），已被二修取代；静态配置看 `verify-navigation-and-video`，动态看 `verify-squat-fix` | 历史脚本，勿用于当前判据 |
 
 ## 关键实现要点
 

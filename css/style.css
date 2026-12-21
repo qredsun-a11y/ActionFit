@@ -238,6 +238,9 @@ html, body {
   font-size: 13px;
 }
 .btn-back:hover { color: var(--text-primary); }
+/* 任务卡/校准卡内的返回行：贴卡片顶部，单独占位不挤压标题 */
+.card-back-row { display: flex; justify-content: flex-start; margin: -6px 0 10px; }
+.card-back-row .btn-back { padding: 6px 10px; }
 
 .btn-quit {
   background: rgba(248, 113, 113, 0.2);
