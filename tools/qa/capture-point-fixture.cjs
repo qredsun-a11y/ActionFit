@@ -32,6 +32,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const WebSocket = require('ws');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wd = (t, ms = 15000) => Promise.race([t, new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), ms))]);
 
@@ -80,7 +81,15 @@ const ACTION_PROMPTS = {
   // 0) 重载页面（保证 hook 从干净函数起装，防止双重记录）
   await send('Page.reload', { ignoreCache: true });
   await sleep(5000);
-  console.log('RELOAD=OK');
+  // 轮询等 MF.App 就绪（连续 reload 偶发脚本尚未加载完 → PREP/MODEL_INIT 报 undefined）
+  let mfReady = false;
+  for (let i = 0; i < 20; i++) {
+    mfReady = await ev("!!(window.MF && MF.App && MF.App.showGame && MF.GLBAvatar)") === true;
+    if (mfReady) break;
+    await sleep(500);
+  }
+  console.log('RELOAD=OK MF_READY=' + mfReady);
+  if (!mfReady) { console.error('ABORT: reload 后 MF 未就绪'); ws.close(); process.exit(3); }
 
   // 1) 屏蔽 alert + 屏蔽 _startLevel（关卡不启动，摄像头留在校准页）
   console.log('PREP=' + await ev(`(function(){
@@ -98,9 +107,11 @@ const ACTION_PROMPTS = {
   })()`);
   console.log('MODEL_INIT=' + modelInit);
   let modelReady = false;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     modelReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady()&&g._visible)})()") === true;
     if (modelReady) break;
+    // 前半段仍未 ready 时重试初始化一次（连续 reload 偶发 GLB 加载竞态）
+    if (i === 20) { try { await ev('MF.App._initAvatar3D()'); } catch (e) {} }
     await sleep(500);
   }
   console.log('MODEL_READY=' + modelReady);
@@ -247,9 +258,12 @@ const ACTION_PROMPTS = {
   const medOf = (arr, key) => { if (!arr.length) return null; const s = arr.map(x => x[key]).slice().sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
   const stillLift = medOf(stillGait, 'avgLiftNorm');
   const stillBadActs = [...new Set(stillActs.map(a => a.a))];
-  const stillOK = stillGait.length >= 10 && Math.abs(stillLift === null ? 9 : stillLift) < 0.05 && stillBadActs.length === 0;
-  console.log('STILL_CHECK=' + JSON.stringify({ samples: stillGait.length, avgLiftNorm: stillLift, badActions: stillBadActs, ok: stillOK }));
-  if (!stillOK) { console.error('ABORT: 静止段校验未通过 —— 人没有站定'); ws.close(); process.exit(3); }
+  // ★ 核心判据是「脚部静止」（真人是否站定）。动作检测器在站立时可能把自然手臂姿态
+  //   误报成 armstretch/rightraise 等，这类误报不影响站立锚点/关节投影，降级为警告，不再硬失败。
+  const stillOK = stillGait.length >= 10 && Math.abs(stillLift === null ? 9 : stillLift) < 0.05;
+  console.log('STILL_CHECK=' + JSON.stringify({ samples: stillGait.length, avgLiftNorm: stillLift, badActions: stillBadActs,
+    warnedActions: stillBadActs.length ? stillBadActs : undefined, ok: stillOK }));
+  if (!stillOK) { console.error('ABORT: 静止段校验未通过 —— 脚部未站定（avgLiftNorm=' + stillLift + '）'); ws.close(); process.exit(3); }
 
   await ev(`window.__cap.actFrom = performance.now();`);
   await say('开始采集，' + prompt.voice, { rate: 1.0, priority: 'high' });
