@@ -22,6 +22,7 @@ globalThis.MF = globalThis.MF || {};
 const DISTORT = { x: 0.99, y: 0.99 };
 globalThis.MF.GLBAvatar = {
   _visible: true,
+  _rootRef: { hip: { x: 0.5, y: 0.5 }, modelPos: { x: 0, y: 0, z: 0, clone: () => ({ x: 0, y: 0, z: 0 }) } },
   isReady: () => true,
   landmarkScreen: () => ({ ...DISTORT }),
   rootScreenBase: () => ({ ...DISTORT }),
@@ -95,6 +96,26 @@ const bigShift = LM.map(p => ({ ...p, x: p.x + 0.30, y: p.y }));
 check('C4 横向走出容差 inZone=false', RP.inZone(bigShift) === false);
 const bigShiftY = LM.map(p => ({ ...p, x: p.x, y: p.y + 0.25 }));
 check('C5 纵向走出容差 inZone=false', RP.inZone(bigShiftY) === false);
+// 2026-12-22 椭圆 + 模型站位中心 + 方向语音
+check('C6 椭圆中心惰性锁定为模型脚底基准',
+  RP._layout.zoneCenter && Math.abs(RP._layout.zoneCenter.x - DISTORT.x) < 1e-9
+  && Math.abs(RP._layout.zoneCenter.y - DISTORT.y) < 1e-9,
+  `zoneCenter=${JSON.stringify(RP._layout.zoneCenter)} offset=${JSON.stringify(RP._layout.zoneOffset)}`);
+const shift = (dx, dy) => LM.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+check('C7 矩形角点(0.12,0.10)在椭圆外', RP.inZone(shift(0.12, 0.10)) === false);
+check('C8 椭圆长轴内端(0.118,0)仍在区', RP.inZone(shift(0.118, 0)) === true);
+const hintOf = (dx, dy) => { RP.zoneDelta(shift(dx, dy)); return RP._zoneDir && RP._zoneDir.text; };
+check('C9 偏左提示往右', /请往右移/.test(hintOf(-0.25, 0) || ''), hintOf(-0.25, 0));
+check('C10 偏右提示往左', /请往左移/.test(hintOf(0.25, 0) || ''), hintOf(0.25, 0));
+check('C11 偏下(离摄像头近)提示往后退', /请往后退/.test(hintOf(0, 0.25) || ''), hintOf(0, 0.25));
+check('C12 偏上(离摄像头远)提示往前走', /请往前走/.test(hintOf(0, -0.25) || ''), hintOf(0, -0.25));
+check('C13 绘制中心映射与判定等价', (() => {
+  const lay = RP._layout, d = RP.zoneDelta(shift(0.07, 0.04));
+  // 真人踝点平移 zoneOffset 后即模型系坐标，相对 zoneCenter 的椭圆距离应一致
+  const vx = (lay.ankleMid.x + d.dx + lay.zoneOffset.x - lay.zoneCenter.x) / 0.12;
+  const vy = (lay.ankleMid.y + d.dy + lay.zoneOffset.y - lay.zoneCenter.y) / 0.10;
+  return Math.abs(vx * vx + vy * vy - ((d.dx / 0.12) ** 2 + (d.dy / 0.10) ** 2)) < 1e-9;
+})());
 
 // ---- D) pause/resume 时间线冻结（用产品 Game 类）----
 require(path.join(ROOT, 'js', 'actions.js'));

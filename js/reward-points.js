@@ -27,10 +27,12 @@
   const REF_TORSO_H = 0.133;
   const SCALE_MIN = 0.7, SCALE_MAX = 2.8;
 
-  // ★ 活动区域（2026-12-21）：校准站位为中心，双脚踝必须留在框内。
-  //   出框 → 暂停（模型回待机 + 时间线冻结 + 语音），回框 → 自动恢复。
-  //   目的：真人整体走位会让「真人骨架坐标」与「已固定点位」错位，用看门保证判定前提成立。
-  const ZONE_HALF_X = 0.12, ZONE_HALF_Y = 0.10;
+  // ★ 活动区域（2026-12-21 矩形 → 2026-12-22 模型站位椭圆）
+  //   判定仍在真人骨架系（真人双踝中点贴地、不受踏步/下蹲/跳跃影响），
+  //   仅把椭圆的【绘制中心】按校准时锁定的偏移平移到模型脚底站立基准，
+  //   使画面上的椭圆正好套住 3D 角色站位，且视觉与判定严格同源。
+  //   出框 → 暂停（模型回待机 + 时间线冻结 + 方向语音），回框 → 自动恢复。
+  const ZONE_RX = 0.12, ZONE_RY = 0.10;
 
   /**
    * ★ 点位锚定原则（2026-12-21 重设计）
@@ -154,8 +156,9 @@
     _totalHits: 0,
 
     // ★ 固定布局（2026-12-21）：校准站位锁定的锚点 + scale，八动作全程不变。
-    _layout: null,             // { torsoBase, groundBase, scale, ankleMid }
+    _layout: null,             // { torsoBase, groundBase, scale, ankleMid, zoneCenter, zoneOffset }
     _zoneInside: true,         // 最近一帧双脚踝是否在活动区域内（供 draw 上色）
+    _zoneDir: null,            // 出框时应移动方向 { x, y, text }（供 draw 画箭头）
 
     setCanvas(canvas) {
       this._canvas = canvas || null;
@@ -170,6 +173,7 @@
       this._bodyH = null;
       this._layout = null;
       this._zoneInside = true;
+      this._zoneDir = null;
       this._phaseHits = 0;
       this._phaseExpected = 0;
       this._lastRewardAt = 0;
@@ -225,27 +229,73 @@
         modelTorsoBase: { x: modelTorsoBase.x, y: modelTorsoBase.y },
         scale: this._scale || 1,
         ankleMid: { x: ankleMid.x, y: ankleMid.y },
+        zoneCenter: null,       // 惰性：等 3D 模型 ready 后锁定为模型脚底站立基准
+        zoneOffset: null,       // zoneCenter - ankleMid
       };
       this._zoneInside = true;
+      this._zoneDir = null;
+      this._ensureZoneCenter();
       return true;
     },
 
     /**
-     * ★ 双脚踝是否仍在活动区域内（2026-12-21）
-     * 判定用真人骨架双踝中点，与 lockLayout 锁定的站位比。
-     * 横向 |dx|<=ZONE_HALF_X 且纵向 |dy|<=ZONE_HALF_Y 视为在区域内。
-     * 无布局（未锁定）时恒为 true，避免校准前误暂停。
+     * ★ 椭圆中心惰性锁定（2026-12-22）
+     * _startLevel 中 lockLayout() 早于 _initAvatar3D()，此刻模型可能未 ready；
+     * 首次 ready 时把 zoneCenter 锁定为 rootScreenBase()（站立基准，不随蹲/跳移动），
+     * zoneOffset 一并冻结，之后画面椭圆与判定偏移都绝对不动。
+     * 判定等价于「真人双踝中点相对 ankleMid 的椭圆距离」，与偏移无关，故零判定回归风险。
      */
-    inZone(lm) {
+    _ensureZoneCenter() {
       const lay = this._layout;
-      if (!lay || !lay.ankleMid) return true;
-      if (!lm || !lm.length) return true;  // 骨架瞬时丢失不算离开（防止一帧抖动误暂停）
+      if (!lay || !lay.ankleMid || lay.zoneCenter) return;
+      const a = MF.GLBAvatar;
+      // 必须等 _rootRef 标定完成（站立基准稳定）再锁，避免锁到模型刚就绪时的收敛中间值
+      const base = (a && typeof a.rootScreenBase === 'function' && a.isReady && a.isReady() && a._rootRef)
+        ? a.rootScreenBase() : null;
+      if (!base || !(base.x > 0 && base.y > 0)) return;
+      lay.zoneCenter = { x: base.x, y: base.y };
+      lay.zoneOffset = { x: base.x - lay.ankleMid.x, y: base.y - lay.ankleMid.y };
+    },
+
+    /**
+     * ★ 双脚踝相对活动椭圆中心的偏移与判定（2026-12-22 椭圆）
+     * 判定仍用贴地的真人双踝中点（不受踏步/下蹲/跳跃影响），与锁定的真人校准踝点比：
+     *   (dx/ZONE_RX)² + (dy/ZONE_RY)² <= 1 视为在区域内。
+     * 由于 zoneCenter = ankleMid + zoneOffset，dx/dy 与相对 ankleMid 完全等价，
+     * 所以平移绘制中心不会改变任何既有判定结果。
+     * 无布局 / 骨架瞬时丢失返回 inside=true，避免校准前或抖动误暂停。
+     */
+    zoneDelta(lm) {
+      this._ensureZoneCenter();
+      const lay = this._layout;
+      const safe = { dx: 0, dy: 0, inside: true };
+      if (!lay || !lay.ankleMid) return safe;
+      if (!lm || !lm.length) return safe;
       const la = this._joint(J.LA, lm), ra = this._joint(J.RA, lm);
-      if (!la && !ra) return true;
+      if (!la && !ra) return safe;
       const mid = (la && ra) ? { x: (la.x + ra.x) / 2, y: (la.y + ra.y) / 2 } : (la || ra);
+      // 真人踝点映射到模型系 = mid + zoneOffset，减 zoneCenter 后 offset 抵消，
+      // 等价于直接相对真人校准踝点 ankleMid 求偏移（判定结果与旧矩形口径完全一致）。
       const dx = mid.x - lay.ankleMid.x;
       const dy = mid.y - lay.ankleMid.y;
-      return Math.abs(dx) <= ZONE_HALF_X && Math.abs(dy) <= ZONE_HALF_Y;
+      const inside = (dx * dx) / (ZONE_RX * ZONE_RX) + (dy * dy) / (ZONE_RY * ZONE_RY) <= 1;
+      if (!inside) {
+        // 指向「应移动方向」= 偏离的反方向（屏幕坐标：dy>0 偏下=离摄像头近，应后退=屏幕向上）
+        const len = Math.hypot(dx, dy) || 1;
+        const ax = Math.abs(dx) / ZONE_RX, ay = Math.abs(dy) / ZONE_RY;
+        let text;
+        if (ax >= ay) text = dx < 0 ? '请往右移一点，回到活动区域' : '请往左移一点，回到活动区域';
+        else text = dy > 0 ? '请往后退一点，回到活动区域' : '请往前走一点，回到活动区域';
+        this._zoneDir = { x: -dx / len, y: -dy / len, text };
+      } else {
+        this._zoneDir = null;
+      }
+      return { dx, dy, inside };
+    },
+
+    /** 兼容旧调用：双脚踝是否仍在活动区域内 */
+    inZone(lm) {
+      return this.zoneDelta(lm).inside;
     },
 
     /** 开始一个关卡阶段：只点亮该动作对应的点位 */
@@ -523,12 +573,13 @@
       canvas.width = w; canvas.height = h;
       ctx.clearRect(0, 0, w, h);
 
-      // ★ 活动区域框（2026-12-21）：以校准站位双踝为中心，双脚需留在框内。
-      //   区域内青色、出框红色并闪烁提示。不依赖 activeGroup，暂停时也持续显示。
+      // ★ 活动区域椭圆（2026-12-22）：中心锁定在 3D 模型脚底站立基准，
+      //   判定仍等价于真人双踝相对校准站位的椭圆距离。不依赖 activeGroup，暂停时也持续显示。
+      this._ensureZoneCenter();
       if (this._layout && this._layout.ankleMid) {
-        const a = this._layout.ankleMid;
-        const zx = a.x * w, zy = a.y * h;
-        const zw = ZONE_HALF_X * w * 2, zh = ZONE_HALF_Y * h * 2;
+        const c = this._layout.zoneCenter || this._layout.ankleMid;
+        const zx = c.x * w, zy = c.y * h;
+        const rx = ZONE_RX * w, ry = ZONE_RY * h;
         const inside = this._zoneInside;
         ctx.save();
         ctx.strokeStyle = inside ? 'rgba(34,211,238,0.85)' : 'rgba(248,113,113,0.95)';
@@ -536,13 +587,29 @@
         ctx.lineWidth = inside ? 2 : 3;
         ctx.setLineDash(inside ? [10, 8] : [6, 5]);
         ctx.beginPath();
-        ctx.rect(zx - zw / 2, zy - zh / 2, zw, zh);
+        ctx.ellipse(zx, zy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill(); ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = inside ? 'rgba(224,242,254,0.9)' : 'rgba(254,226,226,0.95)';
         ctx.font = '13px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText(inside ? '活动区域' : '请回到活动区域！', zx, zy - zh / 2 - 10);
+        ctx.fillText(inside ? '活动区域' : '请回到活动区域！', zx, zy - ry - 10);
+        // 出框时画一个指向「应移动方向」的箭头，与方向语音一致
+        if (!inside && this._zoneDir) {
+          const d = this._zoneDir;
+          const x1 = zx + d.x * rx * 0.18, y1 = zy + d.y * ry * 0.18;
+          const x2 = zx + d.x * rx * 0.62, y2 = zy + d.y * ry * 0.62;
+          ctx.strokeStyle = 'rgba(254,226,226,0.95)';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+          const ang = Math.atan2(y2 - y1, x2 - x1), hs = 10;
+          ctx.beginPath();
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - hs * Math.cos(ang - 0.5), y2 - hs * Math.sin(ang - 0.5));
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - hs * Math.cos(ang + 0.5), y2 - hs * Math.sin(ang + 0.5));
+          ctx.stroke();
+        }
         ctx.restore();
       }
 

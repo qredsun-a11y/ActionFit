@@ -1022,6 +1022,7 @@
       // ★ 锁定站位（必须在 loadLevel 之后：loadLevel 会 RewardPoints.reset() 清掉 _layout）。
       //   用当前真人骨架固定奖励点锚点/scale + 活动区域中心，八动作全程不动。
       this._zonePaused = false;
+      this._zoneVoiceAt = 0;
       if (MF.RewardPoints && typeof MF.RewardPoints.lockLayout === 'function') {
         const locked = MF.RewardPoints.lockLayout(pose.lastLandmarks);
         console.log('[StartLevel] lockLayout=' + locked + ' scale=' + (MF.RewardPoints._scale || 1));
@@ -1146,6 +1147,17 @@
       el.classList.add('show');
     },
 
+    /** 活动区域方向语音（2.5s 节流，避免持续出框时刷屏） */
+    _speakZoneHint(rp) {
+      const hint = (rp && rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
+      const now = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      if (now - (this._zoneVoiceAt || 0) <= 2500) return;
+      this._zoneVoiceAt = now;
+      this._lastZoneHint = hint;
+      if (MF.Voice) MF.Voice.speak(hint, { priority: 'high', rate: 1.0 });
+    },
+
     _skeletonLoop() {
       if (this.currentScreen !== 'game') return;
       this.pose.drawSkeleton();
@@ -1155,14 +1167,15 @@
       const gs = game ? game.state : null;
       const inGame = gs === 'countdown' || gs === 'playing' || gs === 'paused';
 
-      // ── 活动区域看门（2026-12-21）───────────────────────────────────
-      // 双脚踝离开校准站位 → 暂停时间线 + 模型回待机 + 语音；回框 → 自动恢复。
+      // ── 活动区域看门（2026-12-21 矩形 → 2026-12-22 模型站位椭圆 + 方向语音）──
+      // 双脚踝离开校准站位 → 暂停时间线 + 模型回待机 + 指导性方向语音；回框 → 自动恢复。
       // 摄像头与骨架检测全程不停，否则无法检测真人是否回来。
       if (inGame && rp && lm && lm.length && rp._layout) {
-        const inside = rp.inZone(lm);
+        const zd = rp.zoneDelta(lm);
+        const inside = zd.inside;
         rp._zoneInside = inside;
         if (!inside && gs !== 'paused') {
-          // 出框边沿：暂停 + 模型回站立待机 + 语音
+          // 出框边沿：暂停 + 模型回站立待机 + 方向语音（2.5s 节流防刷屏）
           if (game.pause && game.pause()) {
             this._zonePaused = true;
             if (MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady()) {
@@ -1170,12 +1183,18 @@
             }
             const a3 = MF.Avatar3D;
             if (MF.useAvatar3D && a3 && a3.isEnabled && a3.isEnabled() && typeof a3.reset === 'function') a3.reset();
-            if (MF.Voice) MF.Voice.speak('请回到活动区域', { priority: 'high', rate: 1.0 });
+            this._speakZoneHint(rp);
           }
+        } else if (!inside && gs === 'paused' && this._zonePaused) {
+          // 暂停期间真人改换方向：超过节流则更新方向语音，纠正错误走位
+          const hint = (rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
+          if (hint !== this._lastZoneHint) this._speakZoneHint(rp);
         } else if (inside && gs === 'paused' && this._zonePaused) {
           // 回框边沿：恢复时间线 + 语音（模型下一帧起继续跟随）
           if (game.resume && game.resume()) {
             this._zonePaused = false;
+            this._zoneVoiceAt = 0;
+            this._lastZoneHint = null;
             if (MF.Voice) MF.Voice.speak('欢迎回来，继续', { priority: 'high', rate: 1.0 });
           }
         }
