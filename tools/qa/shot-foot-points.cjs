@@ -56,10 +56,17 @@ const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
     var mcard = document.getElementById('mission-card');
     if (mcard) mcard.classList.add('hidden');   // 关掉任务卡，露出舞台
     g.reset(); rp.reset();
+    // ★ 口径修正（2026-12-23）：lockLayout() 内部会无参调 setBodyScale() 读
+    //   detector.baseline.torsoHeight；必须先注入基线再 lockLayout，
+    //   否则锁定的 lay.scale 停在 1 → 椭圆被画在膝盖高度（失真画面）。
+    try {
+      if (!MF.App.pose.detector) MF.App.pose.detector = {};
+      MF.App.pose.detector.baseline = { torsoHeight: ${JSON.stringify(torsoH)} };
+    } catch (e) {}
     for (var r = 0; r < 3; r++) D.forEach(function(lm){ g.updateFromPose(lm); });
     var lm = D[D.length - 1];
-    rp.lockLayout(lm);
     rp.setBodyScale(${torsoH});
+    rp.lockLayout(lm);
     g.updateFromPose(lm);
     rp.beginPhase('walk', 20, ${torsoH});   // 激活 foot 组
     rp.update(lm, 'walk', 0.016);          // 缓存骨架供 draw()
