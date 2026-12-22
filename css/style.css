@@ -1146,3 +1146,58 @@ html, body {
   .hero { margin-top: 4px; gap: 8px; }
   .china-map-thumb { max-width: 260px; }
 }
+
+/* ============ 每日挑战难度选择弹窗 ============ */
+.dd-modal {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  background: rgba(8, 12, 24, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: ddFade 0.2s ease;
+}
+.dd-modal.hidden { display: none; }
+@keyframes ddFade { from { opacity: 0; } to { opacity: 1; } }
+
+.dd-card {
+  width: 100%; max-width: 380px;
+  background: linear-gradient(160deg, #1e293b, #0f172a);
+  border: 1px solid rgba(148,163,184,0.25);
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.55);
+}
+.dd-title { font-size: 20px; font-weight: 700; color: #f5f5fa; text-align: center; }
+.dd-sub { font-size: 12px; color: #94a3b8; text-align: center; margin: 8px 0 18px; }
+.dd-options { display: flex; flex-direction: column; gap: 10px; }
+.dd-option {
+  display: flex; align-items: center; gap: 14px;
+  width: 100%; padding: 14px 16px;
+  background: rgba(30,41,59,0.75);
+  border: 2px solid rgba(148,163,184,0.22);
+  border-radius: 14px;
+  color: #f5f5fa; text-align: left; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.dd-option:active { transform: scale(0.98); }
+.dd-option.active {
+  border-color: #4ade80;
+  background: rgba(74,222,128,0.14);
+  box-shadow: 0 0 0 3px rgba(74,222,128,0.12);
+}
+.dd-icon { font-size: 28px; line-height: 1; flex-shrink: 0; }
+.dd-text { display: flex; flex-direction: column; gap: 4px; }
+.dd-text b { font-size: 16px; font-weight: 700; }
+.dd-text small { font-size: 12px; color: #94a3b8; }
+.dd-actions { display: flex; gap: 12px; margin-top: 20px; }
+.dd-cancel, .dd-confirm {
+  flex: 1; padding: 14px; border: none; border-radius: 12px;
+  font-size: 16px; font-weight: 700; cursor: pointer;
+}
+.dd-cancel { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+.dd-confirm {
+  background: linear-gradient(90deg, #4ade80, #22d3ee);
+  color: #052e16;
+}
+.dd-cancel:active, .dd-confirm:active { transform: scale(0.97); }

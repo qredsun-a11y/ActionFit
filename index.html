@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=20261222b" />
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -80,6 +80,32 @@
       </div>
     </div>
   </section>
+
+  <!-- ============ 每日挑战难度选择（页面内弹窗，替代原生 prompt） ============ -->
+  <div id="daily-difficulty-modal" class="dd-modal hidden" role="dialog" aria-modal="true" aria-labelledby="dd-title">
+    <div class="dd-card">
+      <div class="dd-title" id="dd-title">🎲 选择每日挑战难度</div>
+      <div class="dd-sub">同一天、同难度生成固定的动作组合</div>
+      <div class="dd-options" id="dd-options">
+        <button type="button" class="dd-option" data-diff="easy">
+          <span class="dd-icon">🌱</span>
+          <span class="dd-text"><b>简单</b><small>热身组合 · 10~15秒/段</small></span>
+        </button>
+        <button type="button" class="dd-option active" data-diff="normal">
+          <span class="dd-icon">💪</span>
+          <span class="dd-text"><b>中等</b><small>日常训练 · 6~10秒/段</small></span>
+        </button>
+        <button type="button" class="dd-option" data-diff="hard">
+          <span class="dd-icon">🔥</span>
+          <span class="dd-text"><b>困难</b><small>全力冲刺 · 3~5秒/段</small></span>
+        </button>
+      </div>
+      <div class="dd-actions">
+        <button type="button" class="dd-cancel" id="dd-cancel">取消</button>
+        <button type="button" class="dd-confirm" id="dd-confirm">确定</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ============ 神州闯关地图 ============ -->
   <section id="screen-map" class="screen">
@@ -325,6 +351,6 @@
   <script src="vendor/three/three.min.js"></script>
   <script src="js/three-avatar.js"></script>
   <script src="js/game.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/main.js?v=20261222b"></script>
 </body>
 </html>

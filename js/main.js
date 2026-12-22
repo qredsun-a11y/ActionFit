@@ -145,6 +145,12 @@
       window.scrollTo(0, 0);
     },
 
+    /** 统一解析关卡：支持 id 字符串或每日挑战直接传入的 level 对象（与 Game.loadLevel 口径一致） */
+    _resolveLevel(levelIdOrObj) {
+      if (levelIdOrObj && typeof levelIdOrObj === 'object') return levelIdOrObj;
+      return Levels.get(levelIdOrObj);
+    },
+
     _bindEvents() {
       const self = this;
 
@@ -157,6 +163,21 @@
         }
       };
       document.getElementById('btn-calendar').onclick = () => self.showCalendar();
+
+      // 每日挑战难度弹窗（页面内弹窗，点确定后只启动一次，避免原生 prompt 在移动端重复弹出）
+      const ddModal = document.getElementById('daily-difficulty-modal');
+      if (ddModal) {
+        ddModal.querySelectorAll('.dd-option').forEach(btn => {
+          btn.onclick = () => {
+            self._dailyDiff = btn.getAttribute('data-diff') || 'normal';
+            ddModal.querySelectorAll('.dd-option').forEach(b =>
+              b.classList.toggle('active', b === btn));
+          };
+        });
+        document.getElementById('dd-confirm').onclick = () => self._confirmDailyDifficulty();
+        document.getElementById('dd-cancel').onclick = () => self._closeDailyDifficulty();
+        ddModal.onclick = (e) => { if (e.target === ddModal) self._closeDailyDifficulty(); };
+      }
 
       // 首页角色性别选择（进入游戏前选定，决定 3D 角色形象）
       document.querySelectorAll('.gp-option').forEach(btn => {
@@ -734,10 +755,11 @@
     // =========================================================
     // 游戏中 Game
     // =========================================================
-    async showGame(levelId) {
-      const lv = Levels.get(levelId);
+    async showGame(levelIdOrObj) {
+      const lv = this._resolveLevel(levelIdOrObj);
       if (!lv) return;
-      this._pendingLevelId = levelId;
+      // 保存解析后的 level 对象（每日挑战没有 ALL_LEVELS 中的 id）
+      this._pendingLevelId = lv;
       // 重置目标动作缓存，确保新关卡重新同步目标给 Pose
       this._lastTargetAction = null;
       this._lastSegIndex = -1;
@@ -759,7 +781,7 @@
       document.getElementById('mc-emoji').textContent = lv.emoji;
       document.getElementById('mc-name').textContent = lv.name;
       document.getElementById('mc-meta').textContent =
-        `${lv.seasonLabel}季 · ${this._difficultyLabel(lv.difficulty)} · 共 ${lv.totalDuration}秒`;
+        `${lv.seasonLabel ? lv.seasonLabel + '季 · ' : ''}${this._difficultyLabel(lv.difficulty)} · 共 ${lv.totalDuration}秒`;
 
       // timeline（动作图标/名称统一取自 MF.Actions 单一数据源）
       const timeline = document.getElementById('mc-timeline');
@@ -959,9 +981,8 @@
 
     /** 用户点了"开始闯关" —— 摄像头已在校准时启动，这里只切画面 + 启动游戏 */
     async _startLevel() {
-      const levelId = this._pendingLevelId;
-      if (!levelId) return;
-      const lv = Levels.get(levelId);
+      const lv = this._resolveLevel(this._pendingLevelId);
+      if (!lv) return;
       const card = document.getElementById('mission-card');
       card.classList.add('hidden');
 
@@ -997,7 +1018,7 @@
       }
 
       // Game
-      this.game.loadLevel(levelId, gameCanvas);
+      this.game.loadLevel(lv, gameCanvas);
       // ★ 锁定站位（必须在 loadLevel 之后：loadLevel 会 RewardPoints.reset() 清掉 _layout）。
       //   用当前真人骨架固定奖励点锚点/scale + 活动区域中心，八动作全程不动。
       this._zonePaused = false;
@@ -1289,13 +1310,16 @@
       const stamp = document.getElementById('result-stamp');
       if (stamp) {
         const idx = Levels.all.indexOf(lv) + 1;
-        stamp.textContent = `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成`;
+        stamp.textContent = idx > 0
+          ? `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成`
+          : `🎲 ${lv.name} · 已完成`;
       }
       // 地理知识卡背景
       const geoCard = document.getElementById('result-geo-card');
       geoCard.style.background = `linear-gradient(135deg, ${lv.bgColor}dd, ${lv.bgColor}66)`;
       document.getElementById('result-emoji').textContent = lv.emoji;
-      document.getElementById('result-geo-name').textContent = `${lv.name} · ${lv.seasonLabel}`;
+      document.getElementById('result-geo-name').textContent =
+        lv.seasonLabel ? `${lv.name} · ${lv.seasonLabel}` : lv.name;
       document.getElementById('result-geo-blurb').textContent = lv.geoBlurb;
 
       document.getElementById('result-title').textContent =
@@ -1422,13 +1446,37 @@
     // =========================================================
     // 每日挑战（通关后持续打卡机制）
     // =========================================================
+    /** 打开每日挑战难度弹窗（默认中等） */
     _pickDailyDifficulty() {
-      const choice = prompt('🎲 选择每日挑战难度：\n1 = 简单（热身组合）\n2 = 中等（日常训练）\n3 = 困难（全力冲刺）\n\n输入数字 1/2/3：', '2');
-      if (!choice) return;
-      const diff = { '1': 'easy', '2': 'normal', '3': 'hard' }[choice.trim()] || 'normal';
-      const today = Storage.todayKey();
-      const levelObj = this._generateDailyChallenge(diff, today);
-      this.showGame(levelObj);  // loadLevel 已兼容 level 对象
+      const modal = document.getElementById('daily-difficulty-modal');
+      if (!modal) return;
+      this._dailyDiff = 'normal';
+      this._dailyModalOpen = true;
+      modal.querySelectorAll('.dd-option').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-diff') === this._dailyDiff);
+      });
+      modal.classList.remove('hidden');
+    },
+
+    _closeDailyDifficulty() {
+      this._dailyModalOpen = false;
+      const modal = document.getElementById('daily-difficulty-modal');
+      if (modal) modal.classList.add('hidden');
+    },
+
+    /** 点确定：仅弹窗打开时生效，先关弹窗再生成并进入每日挑战（防重入/重复启动） */
+    _confirmDailyDifficulty() {
+      if (!this._dailyModalOpen || this._dailyLaunching) return;
+      this._dailyLaunching = true;
+      const diff = this._dailyDiff || 'normal';
+      this._closeDailyDifficulty();
+      try {
+        const today = Storage.todayKey();
+        const levelObj = this._generateDailyChallenge(diff, today);
+        this.showGame(levelObj);  // showGame / _startLevel / Game.loadLevel 已兼容 level 对象
+      } finally {
+        this._dailyLaunching = false;
+      }
     },
 
     _generateDailyChallenge(difficulty, seedStr) {
@@ -1472,10 +1520,10 @@
         sequence.push({ action: act, duration: len });
         total += len;
       }
-      // 补齐
-      if (total < targetDuration) {
+      // 补齐/收尾：最后一段承担差值，保证总时长严格为 targetDuration（90 秒）
+      if (sequence.length) {
         const last = sequence[sequence.length - 1];
-        last.duration += (targetDuration - total);
+        last.duration = Math.max(1, last.duration + (targetDuration - total));
       }
 
       // 随机选一个 bgColor（避免总是同一个）
@@ -1494,6 +1542,8 @@
         bgColor: bg,
         geoCoord: null,
         unlockPrev: null,
+        totalDuration: sequence.reduce((s, seg) => s + seg.duration, 0),
+        switchCount: sequence.length - 1,
         geoBlurb: `今日随机生成的 ${diffLabel} 难度动作组合（${numSegs} 段，共 ${targetDuration} 秒），每天不同，持续挑战！`,
         sequence,
         isDailyChallenge: true,
