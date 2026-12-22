@@ -17,20 +17,23 @@
 'use strict';
 
 // ── 真机采集的真实几何（归一化屏幕坐标，y 向下，2026-12-21 采集） ──
+// ★ 2026-12-22 手臂关节改为「真人镜像系」（对旧模型投影系做 x→1-x）：
+//   landmarkScreen() 已与 BONE_MAP 同步交叉，真人左臂/左腕投影在屏幕左。
+//   脚组权威口径见 foot-eval-core.cjs / verify-foot-plan.cjs（本文件脚点仅作参考）。
 const GEO = {
-  NOSE: { x: 0.478, y: 0.313 },
-  LS:   { x: 0.570, y: 0.380 },   // 模型左肩（屏幕右，因为已镜像）
-  RS:   { x: 0.392, y: 0.396 },
-  LE:   { x: 0.619, y: 0.437 },
-  RE:   { x: 0.331, y: 0.430 },
-  LW:   { x: 0.615, y: 0.413 },
-  RW:   { x: 0.419, y: 0.391 },
-  LH:   { x: 0.542, y: 0.521 },
-  RH:   { x: 0.458, y: 0.521 },
-  LK:   { x: 0.571, y: 0.624 },
-  RK:   { x: 0.416, y: 0.633 },
-  LA:   { x: 0.491, y: 0.715 },
-  RA:   { x: 0.442, y: 0.721 },
+  NOSE: { x: 0.522, y: 0.313 },
+  LS:   { x: 0.430, y: 0.380 },   // 真人左肩（屏幕左）
+  RS:   { x: 0.608, y: 0.396 },
+  LE:   { x: 0.381, y: 0.437 },
+  RE:   { x: 0.669, y: 0.430 },
+  LW:   { x: 0.385, y: 0.413 },
+  RW:   { x: 0.581, y: 0.391 },
+  LH:   { x: 0.458, y: 0.521 },
+  RH:   { x: 0.542, y: 0.521 },
+  LK:   { x: 0.429, y: 0.624 },
+  RK:   { x: 0.584, y: 0.633 },
+  LA:   { x: 0.509, y: 0.715 },
+  RA:   { x: 0.558, y: 0.721 },
 };
 
 // ── 点位定义（与 js/reward-points.js 保持同步） ──
@@ -42,23 +45,22 @@ const GEO = {
 //   'ground' 双踝中点 → 跳跃/下蹲用。
 //             角色整体升降时脚不动，头/髋相对脚位移 → 距离缩短 → 命中。
 //             若锚躯干则相对距离恒定 → 死锁（永远碰不到）。
-// ★ 镜像：模型已改为面对真人（对镜），「模型左侧」= 屏幕 x 偏大的一侧
-//   （实测 LS x=0.570 > RS x=0.392），故模型左侧 dx 取正、右侧取负。
+// ★ 镜像（2026-12-22）：统一真人镜像系「左负右正」，与 js/reward-points.js 同步。
 const POINTS = [
   // 单手举过头：腕到头顶略上方，靠近中线
-  { id: 'leftUpper',  anchor: 'torso',  joint: 'LW',   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 'RW',   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'leftUpper',  anchor: 'torso',  joint: 'LW',   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'rightUpper', anchor: 'torso',  joint: 'RW',   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
   // 双手举过头：坐标捕获反推真机手腕实际位置（参考体型 base±0.12 / dy≈-0.085）。
   // ★ 独立点位，不与单手举共用；点位贴到手腕可达位置，不顶到头顶。
   // ★ ry 收紧到 0.028：举过头手腕相对站立位纵向仅抬高 ~0.044，ry 太大（0.070）会站立误触。
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 'LW',   dx:  0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 'RW',   dx: -0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
+  { id: 'bothLeftUp',  anchor: 'torso',  joint: 'LW',   dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'bothRightUp', anchor: 'torso',  joint: 'RW',   dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
   // 展臂平举：腕到体侧外。必须够外，否则站着（手贴身）就已命中。
-  { id: 'leftSide',   anchor: 'torso',  joint: 'LW',   dx:  0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'rightSide',  anchor: 'torso',  joint: 'RW',   dx: -0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'leftSide',   anchor: 'torso',  joint: 'LW',   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'rightSide',  anchor: 'torso',  joint: 'RW',   dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
   // 抬脚：踝上提 0.09 的位置
-  { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
+  { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
   // 下蹲：髋下降 0.14 后的位置（锚地面）
   { id: 'lowCenter',  anchor: 'ground', joint: 'LH',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   // 跳起：鼻尖上升 0.13 后的位置（锚地面）
@@ -75,7 +77,7 @@ const BASE = { x: (TORSO.x + HIP.x) / 2, y: (TORSO.y + HIP.y) / 2 };   // 躯干
 // 地面基准 = 模型根节点（脚底）。
 // ★ 根节点不随骨骼姿态变化（抬腿/下蹲不影响），
 //   而躯干基准会随下蹲一起下沉 → 若低点锚躯干则相对距离恒定 → 死锁。
-const GROUND = { x: 0.478, y: 0.755 };
+const GROUND = { x: 0.522, y: 0.755 };
 
 const REF_TORSO_H = +(HIP.y - TORSO.y).toFixed(4);   // ≈0.133
 const SCALE_MIN = 0.7, SCALE_MAX = 2.8;
@@ -112,23 +114,23 @@ function jointAfter(p, s, action) {
   const j0 = GEO[p.joint];
   const j = { x: a.x + (j0.x - a.x) * sp, y: a.y + (j0.y - a.y) * sp };
   switch (action) {
-    case 'leftraise':   return { x: j.x - 0.095 * sp, y: j.y - 0.125 * sp };
-    case 'rightraise':  return { x: j.x + 0.095 * sp, y: j.y - 0.115 * sp };
+    case 'leftraise':   return { x: j.x + 0.095 * sp, y: j.y - 0.125 * sp };
+    case 'rightraise':  return { x: j.x - 0.095 * sp, y: j.y - 0.115 * sp };
     case 'bothraise': {
-      // 双手举过头：坐标捕获反推的真机手腕实际位置（参考体型）
-      //   左手 base+0.114 / dy=-0.085、右手 base-0.129 / dy=-0.080。
-      // 点位在 ±0.120 / dy=-0.090，与手腕留 ~0.006 差，避免恒等命中。
-      if (p.id === 'bothLeftUp')  return { x: a.x + 0.114 * sp, y: a.y - 0.085 * sp };
-      if (p.id === 'bothRightUp') return { x: a.x - 0.129 * sp, y: a.y - 0.080 * sp };
+      // 双手举过头：坐标捕获反推的真机手腕实际位置（真人镜像系参考体型）
+      //   左手 base-0.114 / dy=-0.085、右手 base+0.129 / dy=-0.080。
+      // 点位在 ∓0.120 / dy=-0.090，与手腕留 ~0.006 差，避免恒等命中。
+      if (p.id === 'bothLeftUp')  return { x: a.x - 0.114 * sp, y: a.y - 0.085 * sp };
+      if (p.id === 'bothRightUp') return { x: a.x + 0.129 * sp, y: a.y - 0.080 * sp };
       return j;
     }
     case 'armstretch':  return p.id === 'leftSide'
-      ? { x: j.x + 0.070 * sp, y: j.y - 0.010 * sp }
-      : { x: j.x - 0.110 * sp, y: j.y - 0.010 * sp };
+      ? { x: j.x - 0.070 * sp, y: j.y - 0.010 * sp }
+      : { x: j.x + 0.110 * sp, y: j.y - 0.010 * sp };
     case 'walk':
     case 'run':         return p.id === 'leftFoot'
-      ? { x: j.x + 0.030 * sp, y: j.y - 0.075 * sp }
-      : { x: j.x - 0.030 * sp, y: j.y - 0.075 * sp };
+      ? { x: j.x - 0.030 * sp, y: j.y - 0.075 * sp }
+      : { x: j.x + 0.030 * sp, y: j.y - 0.075 * sp };
     case 'squat':       return { x: j.x, y: j.y + 0.14 * sp };
     case 'jump':        return { x: j.x, y: j.y - 0.13 * sp };
     default:            return j;

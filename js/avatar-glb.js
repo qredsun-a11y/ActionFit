@@ -1729,13 +1729,17 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
   landmarkScreen(lmIndex) {
     if (!this._ready || !this._camera || !this._model) return null;
     // 关节 → 骨骼。骨骼原点即关节位置。
+    // ★ 2026-12-22 镜像修复：必须与 BONE_MAP 的左右交叉映射一致——
+    //   BONE_MAP 用真人左腕(15/LW)驱动模型右臂、真人右腕(16/RW)驱动模型左臂，
+    //   所以 landmarkScreen(15) 必须投影到 mixamorigRightHand（模型右腕），
+    //   否则 _joint(15) 取到「没动的那只手」，单手举奖励点左右颠倒。
     const BONE_OF = {
-      11: 'mixamorigLeftArm', 12: 'mixamorigRightArm',
-      15: 'mixamorigLeftHand', 16: 'mixamorigRightHand',
-      13: 'mixamorigLeftForeArm', 14: 'mixamorigRightForeArm',
-      23: 'mixamorigLeftUpLeg', 24: 'mixamorigRightUpLeg',
-      27: 'mixamorigLeftFoot', 28: 'mixamorigRightFoot',
-      25: 'mixamorigLeftLeg', 26: 'mixamorigRightLeg',
+      11: 'mixamorigRightArm', 12: 'mixamorigLeftArm',
+      15: 'mixamorigRightHand', 16: 'mixamorigLeftHand',
+      13: 'mixamorigRightForeArm', 14: 'mixamorigLeftForeArm',
+      23: 'mixamorigRightUpLeg', 24: 'mixamorigLeftUpLeg',
+      27: 'mixamorigRightFoot', 28: 'mixamorigLeftFoot',
+      25: 'mixamorigRightLeg', 26: 'mixamorigLeftLeg',
     };
     let world;
     if (lmIndex === 0) {

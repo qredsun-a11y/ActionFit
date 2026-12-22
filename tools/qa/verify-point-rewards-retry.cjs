@@ -47,19 +47,20 @@ const ALL_ACTIONS = [
 ];
 const ACTIONS = ALL_ACTIONS.filter((a) => RETRY_KEYS.indexOf(a.key) >= 0);
 
-// 与 js/reward-points.js 的 POINTS 保持同步（QA 脚本自带镜像，不改产品代码）
+// 与 js/reward-points.js 的 POINTS 保持同步（2026-12-22 镜像统一：真人系左负右正）
 const POINTS = [
-  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx:  0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx: -0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
-  { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx:  0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx: -0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
+  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   { id: 'highCenter', anchor: 'ground', joint: 0,          dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];
+const POINTS_JSON = JSON.stringify(POINTS);
 
 // 与 js/reward-points.js 的 GROUPS 保持同步
 const REQUIRED = {
@@ -157,7 +158,7 @@ const REQUIRED = {
     if(!window.__origOnMiss) window.__origOnMiss=rp.onMiss;
     if(!window.__origOnWrong) window.__origOnWrong=rp.onWrongPoint;
     window.__rpLog=[];
-    window.__rpPoints=${JSON.stringify(POINTS)};
+    window.__rpPoints=${POINTS_JSON};
     window.__rpIds=[];
     window.__rpAction=null;
     rp.onReward=function(info){
@@ -192,7 +193,7 @@ const REQUIRED = {
       '<div id="rvo-status" style="font-size:19px;color:#9FE8FF;margin-top:8px;"></div>';
     (document.body||document.documentElement).appendChild(box);
     return 'OK';})()`);
-  console.log('PREP=' + prep);
+  console.log('PREP=' + prep + ' PTS=' + (await ev('window.__rpPoints ? window.__rpPoints.length : -1')));
   if (prep !== 'OK') { await cleanup(); ws.close(); process.exit(2); }
 
   const setPrompt = (a, b, c, d, e) => ev(`(function(){
@@ -303,13 +304,19 @@ const REQUIRED = {
   // ── 4) 逐动作检查 ────────────────────────────────────────────────────
   const results = [];
   let squatShotTaken = false;   // 下蹲截图标记（汇总要用，必须在循环外声明）
+  let snapErrShown = false;
   for (let i = 0; i < ACTIONS.length; i++) {
     const ac = ACTIONS[i];
     const ids = REQUIRED[ac.key];
 
+    const OTHER_IDS = {
+      leftraise: ['rightUpper'], rightraise: ['leftUpper'],
+      bothraise: [], armstretch: [],
+    }[ac.key] || [];
     const begin = await ev(`(function(){var rp=MF.RewardPoints;
       rp.beginPhase(${JSON.stringify(ac.key)}, ${windowSec});
       window.__rpIds=${JSON.stringify(ids)};
+      window.__rpOtherIds=${JSON.stringify(OTHER_IDS)};
       window.__rpAction=${JSON.stringify(ac.key)};
       window.__rpLog=[];
       return JSON.stringify({expected:rp._phaseExpected,group:rp._activeGroup,
@@ -323,9 +330,9 @@ const REQUIRED = {
     const idleRaw = await ev(`(function(){
       var rp=MF.RewardPoints,lm=MF.App.pose&&MF.App.pose.lastLandmarks;
       if(!lm||!lm.length) return JSON.stringify({});
-      var out={};
+      var PTS=${POINTS_JSON}, out={};
       window.__rpIds.forEach(function(id){
-        var p=window.__rpPoints.filter(function(x){return x.id===id;})[0];
+        var p=PTS.filter(function(x){return x.id===id;})[0];
         var pos=rp._pointPos(p,lm), j=rp._joint(p.joint,lm);
         if(pos&&j) out[id]=+Math.hypot((j.x-pos.x)/p.rx,(j.y-pos.y)/p.ry).toFixed(3);
       });
@@ -345,15 +352,16 @@ const REQUIRED = {
     const bestCoord = {};
     ids.forEach((k) => { minDist[k] = Infinity; bestCoord[k] = null; });
     const start = Date.now();
-    let samples = 0, alive = true, maxHits = 0;
+    let samples = 0, alive = true, maxHits = 0, crossMin = Infinity;
     while ((Date.now() - start) / 1000 < windowSec) {
       const snap = await ev(`(function(){
         var p=(MF.App&&MF.App.pose)||{}, rp=MF.RewardPoints, lm=p.lastLandmarks||[];
         var out={alive:!!(p.running&&lm.length),lm:lm.length,hits:rp?rp.getPhaseHits():0,
           scale:rp?+(rp._scale||1).toFixed(3):null,dist:{},coord:{}};
         if(lm.length&&rp){
-          window.__rpIds.forEach(function(id){
-            var pt=window.__rpPoints.filter(function(x){return x.id===id;})[0];
+          var PTS=${POINTS_JSON};
+          window.__rpIds.concat(window.__rpOtherIds||[]).forEach(function(id){
+            var pt=PTS.filter(function(x){return x.id===id;})[0];
             var pos=rp._pointPos(pt,lm), j=rp._joint(pt.joint,lm);
             if(pos&&j){
               out.dist[id]=+Math.hypot((j.x-pos.x)/pt.rx,(j.y-pos.y)/pt.ry).toFixed(3);
@@ -367,6 +375,10 @@ const REQUIRED = {
           });
         }
         return JSON.stringify(out);})()`);
+      if (snap && snap.indexOf('ERR:') === 0 && !snapErrShown) {
+        console.log('  SNAP_ERR=' + snap);
+        snapErrShown = true;
+      }
       if (snap && snap.indexOf('ERR:') !== 0) {
         let s;
         try { s = JSON.parse(snap); } catch { s = null; }
@@ -376,10 +388,11 @@ const REQUIRED = {
           if (s.hits > maxHits) maxHits = s.hits;
           Object.keys(s.dist || {}).forEach((k) => {
             const v = s.dist[k];
-            if (Number.isFinite(v) && v < minDist[k]) {
+            if (Number.isFinite(v) && ids.indexOf(k) >= 0 && v < minDist[k]) {
               minDist[k] = v;
               if (s.coord && s.coord[k]) bestCoord[k] = s.coord[k];
             }
+            if (Number.isFinite(v) && OTHER_IDS.indexOf(k) >= 0 && v < crossMin) crossMin = v;
           });
           // ★ 下蹲目视确认：真人蹲到位（lowCenter 距离 < 1.2）时抓一帧，供目视核对机甲原头不露出。
           if (ac.key === 'squat' && !squatShotTaken && s.dist && s.dist.lowCenter != null && s.dist.lowCenter < 1.2) {
@@ -427,6 +440,7 @@ const REQUIRED = {
       action: ac.key, group: meta.group || null, expected: meta.expected || 0,
       scale: meta.scale || null, bodyH: meta.bodyH || null,
       hits, totalHits: pv.total || 0, minDist, minDistMax,
+      crossMin: Number.isFinite(crossMin) ? crossMin : null,
       idleDist, idleDistMin, idleWarn, samples, alive, pass,
       // ★ 最近帧坐标（joint/pos/缩放系数/缩放后半径），供离线精确反推点位
       bestCoord,
@@ -434,7 +448,7 @@ const REQUIRED = {
     };
     results.push(r);
     console.log(`RESULT ${ac.key}: hits=${hits}/${meta.expected || 0} minDist=${JSON.stringify(minDist)} ` +
-      `idleDist=${JSON.stringify(idleDist)} samples=${samples} alive=${alive} ` +
+      `crossMin=${r.crossMin} idleDist=${JSON.stringify(idleDist)} samples=${samples} alive=${alive} ` +
       `status=${pass ? 'PASS' : 'FAIL'}${idleWarn ? ' WARN(站立已在点内)' : ''}`);
     if (!alive) { console.log('ABORT: 姿态链路掉线，后续动作未测'); break; }
   }

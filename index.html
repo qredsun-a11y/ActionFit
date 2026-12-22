@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css?v=20261222b" />
+  <link rel="stylesheet" href="css/style.css?v=20261222c" />
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -328,7 +328,7 @@
     }
   }
   </script>
-  <script type="module" src="js/avatar-glb.js"></script>
+  <script type="module" src="js/avatar-glb.js?v=20261222c"></script>
 
   <!-- 多人姿态（B 方案）：Tasks Vision ESM 桥接，异步加载失败会自动回退 legacy pose -->
   <script type="module" src="js/tasks-pose-bridge.js"></script>
@@ -340,7 +340,7 @@
   <script src="js/actions.js"></script>
   <script src="js/scenes.js"></script>
   <script src="js/voice.js"></script>
-  <script src="js/reward-points.js"></script>
+  <script src="js/reward-points.js?v=20261222c"></script>
   <script src="js/levels.js"></script>
   <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
   <script src="js/player-lock.js"></script>
@@ -351,6 +351,6 @@
   <script src="vendor/three/three.min.js"></script>
   <script src="js/three-avatar.js"></script>
   <script src="js/game.js"></script>
-  <script src="js/main.js?v=20261222b"></script>
+  <script src="js/main.js?v=20261222c"></script>
 </body>
 </html>

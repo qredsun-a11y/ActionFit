@@ -50,9 +50,12 @@
    *   ① 走一步脚踝一动，点位跟着腿跑，等于点贴在脚上，没有位置感；
    *   ② 锚点与判定点重合，数学上恒在命中椭圆内 → 无需动作就得分。
    *
-   * ★ 镜像：模型已改为与真人对镜（真人左臂 → 模型右臂），
-   *   故「模型左侧」= 屏幕 x 偏大的一侧（实测 LS x=0.570 > RS x=0.392）。
-   *   下面模型左半边的点位 dx 取【正】，右半边取【负】。
+   * ★ 镜像（2026-12-22 统一为真人镜像系）：
+   *   pose.js 已做 x→1-x，真人左臂在屏幕左；BONE_MAP 把真人左腕交叉驱动到模型右臂，
+   *   landmarkScreen() 亦已同步交叉映射。成对点位统一「左负右正」：
+   *   左侧点 dx 取负、右侧点 dx 取正（与脚组 P5 口径一致）。
+   *   ★ 旧版把手臂点按「模型投影未镜像系」标定（左正右负），导致单手举点位
+   *     落在没举起的那条臂上方、判定关节取反侧手腕 → 左右手举永远不得分。
    *
    * 坐标系：dx/dy 是相对躯干基准的归一化偏移，rx/ry 是命中半径。
    * ★ 这些数值是【参考体型 torsoH=0.133 下】的相对量；运行时由 setBodyScale()
@@ -62,25 +65,25 @@
    * 校验脚本：tools/qa/verify-point-layout.cjs（离线，零浏览器零真人）。
    */
   const POINTS = [
-    // ── 单手举类：腕举到头顶略上方，靠近中线 ──────────────────────────
-    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'torso', joint: J.LW,   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '左上点' },
-    { id: 'rightUpper', group: 'rightUpper', anchor: 'torso', joint: J.RW,   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '右上点' },
+    // ── 单手举类：腕举到头顶略上方，靠近中线（★ 2026-12-22 镜像修正：左负右正） ──
+    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'torso', joint: J.LW,   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '左上点' },
+    { id: 'rightUpper', group: 'rightUpper', anchor: 'torso', joint: J.RW,   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '右上点' },
 
     // ── 双手举类（2026-12-21）：独立点位，用坐标捕获反推真机手腕实际位置定标。
     //    坐标捕获实测双手举过头那一帧手腕在参考体型 base±0.12 / dy≈-0.085
-    //    （左手 dx=0.114/dy=-0.085、右手 dx=-0.129/dy=-0.080）。
+    //    （真人镜像系：左手 dx=-0.114/dy=-0.085、右手 dx=+0.129/dy=-0.080）。
     //    ★ 之前 dx=±0.170/dy=-0.171 是错的：手腕没那么外、也没那么高，
     //      点被顶到手腕上方 0.086 → 永远够不到（产品口径 minDist 1.4）。
     //    点位贴到手腕可达位置 dx=±0.12/dy=-0.09，半径略放宽容忍左右不对称。
     //    单手举点位保持不变，互不影响。
     // ★ ry 必须收紧到 0.028：双手举过头时手腕相对站立位纵向只抬高 ~0.044、横向几乎不动，
     //   ry=0.070 时站立就命中（距离 0.70）；ry=0.028 时站立 1.73/1.12 不误触、举手 0.19/0.35 命中。
-    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'torso', joint: J.LW,   dx:  0.120, dy: -0.090, rx: 0.080, ry: 0.028, label: '双左上点' },
-    { id: 'bothRightUp', group: 'bothUpper', anchor: 'torso', joint: J.RW,   dx: -0.120, dy: -0.090, rx: 0.080, ry: 0.028, label: '双右上点' },
+    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'torso', joint: J.LW,   dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028, label: '双左上点' },
+    { id: 'bothRightUp', group: 'bothUpper', anchor: 'torso', joint: J.RW,   dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028, label: '双右上点' },
 
     // ── 展臂类：腕平举到体侧外。必须够外，否则站着（手贴身）就已命中 ──
-    { id: 'leftSide',   group: 'sidePair',   anchor: 'torso', joint: J.LW,   dx:  0.200, dy: -0.054, rx: 0.070, ry: 0.060, label: '左侧点' },
-    { id: 'rightSide',  group: 'sidePair',   anchor: 'torso', joint: J.RW,   dx: -0.185, dy: -0.054, rx: 0.070, ry: 0.060, label: '右侧点' },
+    { id: 'leftSide',   group: 'sidePair',   anchor: 'torso', joint: J.LW,   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060, label: '左侧点' },
+    { id: 'rightSide',  group: 'sidePair',   anchor: 'torso', joint: J.RW,   dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060, label: '右侧点' },
 
     // ── 脚部类：踝上提 ~0.19 的位置（原地走/跑抬脚幅度） ───────────────
     // ★ 2026-12-22 修正：切到真人骨架系（dx 符号由模型坐标系转为真人镜像坐标系）
@@ -298,22 +301,15 @@
 
     /**
      * 取关节的归一化坐标 (0~1)。
-     * 脚部（foot group）专用：走真人原始骨架；
-     * 其它 7 组继续走 3D 模型投影，保持现有手感。
-     *   - 脚部：模型投影双踝只隔 24px，判定椭圆 52px → 必然重叠；
-     *     切到真人骨架（97px 间距）才能分离。
-     *   - 其它组：已在 fixture 下调参，站立不误触，模型系方案可行。
-     *   判定与模型解耦：模型只做视觉同步，命中只看真人。
+     * ★ 2026-12-22 统一为【真人原始骨架系】（与 2026-12-21 脚组 P5 同源），
+     *   所有动作判定与 3D 模型解耦：模型只做视觉同步，命中只看真人。
+     *   原因：模型是定尺投影（相机固定取景），而点位 dx/dy 按 torsoH/REF_TORSO_H
+     *   缩放（0.7~2.8）；「点随人体尺寸走」与「关节定尺」互斥，跨站距必失配。
+     *   昨天真机 fixture 全量离线复算（tools/qa/verify-all-fixtures-systems.cjs）：
+     *     真人系 7/8 动作命中、站立 0 误触；模型投影系（含镜像交叉）单手举 0 命中。
+     *   ★ pose.js 已做 x→1-x 镜像，真人左腕(15)在屏幕左 ⇒ 成对点 dx「左负右正」。
      */
   _joint(index, lm) {
-    const a = MF.GLBAvatar;
-    const useModel = a && typeof a.landmarkScreen === 'function' && a.isReady && a.isReady() && a._visible;
-    const isFoot = [J.LA, J.RA].includes(index);
-    if (useModel && !isFoot) {
-      const s = a.landmarkScreen(index);
-      if (s) return s;
-    }
-    // 兜底：无模型/未 ready 时或脚部时使用原始骨架坐标
     if (index === 'hipMid') {
       if (!lm || !lm[J.LH] || !lm[J.RH]) return null;
       return { x: (lm[J.LH].x + lm[J.RH].x) / 2, y: (lm[J.LH].y + lm[J.RH].y) / 2 };

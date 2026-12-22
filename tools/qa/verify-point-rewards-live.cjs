@@ -44,16 +44,16 @@ const ACTIONS = [
   { key: 'squat', label: '下蹲（蹲下去）', voice: '请蹲下去，碰到下方的点' },
 ];
 
-// 与 js/reward-points.js 的 POINTS 保持同步（QA 脚本自带镜像，不改产品代码）
+// 与 js/reward-points.js 的 POINTS 保持同步（2026-12-22 镜像统一：真人系左负右正）
 const POINTS = [
-  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx:  0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx: -0.120, dy: -0.090, rx: 0.080, ry: 0.028 },
-  { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx:  0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx: -0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
+  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
+  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
+  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   { id: 'highCenter', anchor: 'ground', joint: 0,          dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];
