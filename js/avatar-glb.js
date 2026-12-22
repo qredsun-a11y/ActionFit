@@ -208,9 +208,9 @@ const GLBAvatar = {
   //   所以上身骨骼不会自己下沉；真人髋的绝对高度只能靠根节点 model.position.y 传递。
   //   上一轮把 ROOT_Y_GAIN=0 防漂浮，代价是髋/上身永不下沉（只剩腿弯曲="双腿收起来"）。
   //   正解：y 用【大死区】过滤站立微抖（防漂浮），只有超过死区的大幅位移（蹲/跳）才驱动根 y。
-  ROOT_Y_GAIN: 0.60,      // y 方向髋位移增益（配合大死区，只放大蹲/跳的大幅位移）
-  ROOT_Y_DEADZONE: 0.08,  // y 专用死区（模型空间）：站立呼吸/微抖 <0.08 锁死脚底；蹲/跳 >0.08 才跟随
-  ROOT_Y_MAX: 0.45,       // y 专用限幅（米）：允许下蹲/跳跃的明显升降（x 仍用 ROOT_MAX=0.12）
+ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，不要再乘 MAP.SCALE）
+    ROOT_Y_DEADZONE: 0.08,  // y 专用死区（模型空间）：站立呼吸/微抖 <0.08 锁死脚底；蹲/跳 >0.08 才跟随
+    ROOT_Y_MAX: 0.35,       // y 专用限幅（米）：下移约 0.34m（身高 2.04m 的 17%），下蹲明显但不穿地
   ROOT_DEADZONE: 0.04,    // x 方向 hip 位移死区（抑制呼吸/检测微抖）
   ROOT_SMOOTH: 0.08,      // EMA 平滑系数（原 0.65 几乎不滤抖）
   ROOT_MAX: 0.12,         // x 方向相对基准的最大偏移（米）
@@ -1590,7 +1590,10 @@ const GLBAvatar = {
         if (Math.abs(d.x) < this.ROOT_DEADZONE) d.x = 0;
         if (Math.abs(d.y) < this.ROOT_Y_DEADZONE) d.y = 0;
         d.x = THREE.MathUtils.clamp(d.x * MAP.SCALE * this.ROOT_GAIN, -this.ROOT_MAX, this.ROOT_MAX);
-        d.y = THREE.MathUtils.clamp(d.y * MAP.SCALE * this.ROOT_Y_GAIN, -this.ROOT_Y_MAX, this.ROOT_Y_MAX);
+        // ★ 2026-12-22：hip 已由 _toPoints 乘过 MAP.SCALE（模型空间），这里不能再乘一次。
+        //   旧代码 d.y*MAP.SCALE*GAIN 使有效增益 ×3（0.85→2.55），下蹲打满 ROOT_Y_MAX 限幅、
+        //   脚底几乎蹲穿地。去掉后有效增益=ROOT_Y_GAIN，下移约 0.34m（身高 17%）。
+        d.y = THREE.MathUtils.clamp(d.y * this.ROOT_Y_GAIN, -this.ROOT_Y_MAX, this.ROOT_Y_MAX);
         const target = this._rootRef.modelPos.clone().add(d);
         this._rootSmooth.lerp(target, this.ROOT_SMOOTH);
         this._model.position.copy(this._rootSmooth);

@@ -287,6 +287,9 @@ triggerJump() {
       if (this.state === STATE.PAUSED) {
         // 真人离开活动区域：时间线冻结，不推进 elapsed、不判定、不滚动。
         // rAF 继续跑只是为让看门逻辑（main._skeletonLoop）能检测真人回来并 resume。
+        // ★ 必须续帧：这里 return 前若不 requestAnimationFrame，rAF 链会永久断裂，
+        //   resume() 把 state 改回 PLAYING 后循环也不会复活（真机实测卡死）。
+        this._rafId = requestAnimationFrame(this._tick);
         return;
       }
 

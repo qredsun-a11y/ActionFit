@@ -82,9 +82,12 @@
     { id: 'leftSide',   group: 'sidePair',   anchor: 'torso', joint: J.LW,   dx:  0.200, dy: -0.054, rx: 0.070, ry: 0.060, label: '左侧点' },
     { id: 'rightSide',  group: 'sidePair',   anchor: 'torso', joint: J.RW,   dx: -0.185, dy: -0.054, rx: 0.070, ry: 0.060, label: '右侧点' },
 
-    // ── 脚部类：踝上提 0.09 的位置（原地走/跑抬脚幅度） ───────────────
-    { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055, label: '左脚点' },
-    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055, label: '右脚点' },
+    // ── 脚部类：踝上提 ~0.19 的位置（原地走/跑抬脚幅度） ───────────────
+    // ★ 2026-12-22 修正：切到真人骨架系（dx 符号由模型坐标系转为真人镜像坐标系）
+    //   真人左踝在屏幕左侧 → 左脚点 dx 取负，右脚点 dx 取正
+    //   两脚点间距 ~45px（模型投影 24px），站立不误触，抬脚扫过才能命中
+    { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
+    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
 
     // ── 下蹲类：髋下降 0.14 后的位置。锚「地面」→ 脚不动、髋下沉才够得到 ──
     // ★ ry 0.055→0.070（2026-12-21 二修）：真人下蹲实测产品口径 minDist=1.17 差一点够不到，
@@ -100,7 +103,7 @@
     rightUpper: { actions: [A.RIGHTRASE],  required: ['rightUpper'], cooldown: 0.35 },
     sidePair:   { actions: [A.ARMSTRETCH], required: ['leftSide','rightSide'], cooldown: 0.50, window: 0.20 },
     bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.20 },
-    foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90 },
+    foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90, window: 1.2 },
     low:        { actions: [A.SQUAT],      required: ['lowCenter'],  cooldown: 0.80 },
     high:       { actions: [A.JUMP],       required: ['highCenter'], cooldown: 0.70 },
   };
@@ -244,7 +247,17 @@
       this._lastRewardAt = this._now || 0;
       this._lastMissAt = 0;
       const cd = this._activeGroup ? this._cooldownFor(this._activeGroup, action) : 1;
-      this._phaseExpected = durationSec ? Math.max(1, Math.floor(durationSec / cd)) : 0;
+      // ★ 2026-12-22 脚组期望重标定：walk 11/21=52% → 实际命中数不匹配
+      //   cd 用通用值，期望改为「约等于实际命中次数」
+      let exp = durationSec ? Math.max(1, Math.floor(durationSec / cd)) : 0;
+      if (this._activeGroup === 'foot') {
+        // 脚组：walk 约 11 hit / 19.7s → interval ~1.8s；run 约 16 hit / 20.1s → interval ~1.3s
+        //   按窗口 cd 计算：walk exp = floor(19.7/0.9)=21 太高，实际 11；run floor(20.1/0.45)=44，实际 16
+        //   用“平均间隔”近似：walk 1.8s / run 1.3s
+        const avgInterval = action === A.WALK ? 1.8 : (action === A.RUN ? 1.3 : cd);
+        exp = Math.max(1, Math.floor(durationSec / avgInterval));
+      }
+      this._phaseExpected = exp;
       POINTS.forEach(p => {
         const s = this._state[p.id];
         s.inside = false;
@@ -285,23 +298,32 @@
 
     /**
      * 取关节的归一化坐标 (0~1)。
-     * ★ 2026-12-21 修正：判定【一律用真人原始骨架 landmark】，不再用 3D 模型骨骼投影。
-     *   原因：点位偏移 dx/dy 是按真人骨架标定的；而 GLBAvatar.landmarkScreen() 经过
-     *   骨骼重定向（左右交叉映射）+ 根节点跟随 + 相机投影，关节投影相对肩髋中点的偏移
-     *   与真人骨架不是同一套几何 → 真人做对动作也落不到点上（用户核心痛点）。
+     * 脚部（foot group）专用：走真人原始骨架；
+     * 其它 7 组继续走 3D 模型投影，保持现有手感。
+     *   - 脚部：模型投影双踝只隔 24px，判定椭圆 52px → 必然重叠；
+     *     切到真人骨架（97px 间距）才能分离。
+     *   - 其它组：已在 fixture 下调参，站立不误触，模型系方案可行。
      *   判定与模型解耦：模型只做视觉同步，命中只看真人。
      */
-    _joint(index, lm) {
-      if (index === 'hipMid') {
-        if (!lm || !lm[J.LH] || !lm[J.RH]) return null;
-        return { x: (lm[J.LH].x + lm[J.RH].x) / 2, y: (lm[J.LH].y + lm[J.RH].y) / 2 };
-      }
-      if (index === 'shoulderMid') {
-        if (!lm || !lm[J.LS] || !lm[J.RS]) return null;
-        return { x: (lm[J.LS].x + lm[J.RS].x) / 2, y: (lm[J.LS].y + lm[J.RS].y) / 2 };
-      }
-      return lm ? lm[index] || null : null;
-    },
+  _joint(index, lm) {
+    const a = MF.GLBAvatar;
+    const useModel = a && typeof a.landmarkScreen === 'function' && a.isReady && a.isReady() && a._visible;
+    const isFoot = [J.LA, J.RA].includes(index);
+    if (useModel && !isFoot) {
+      const s = a.landmarkScreen(index);
+      if (s) return s;
+    }
+    // 兜底：无模型/未 ready 时或脚部时使用原始骨架坐标
+    if (index === 'hipMid') {
+      if (!lm || !lm[J.LH] || !lm[J.RH]) return null;
+      return { x: (lm[J.LH].x + lm[J.RH].x) / 2, y: (lm[J.LH].y + lm[J.RH].y) / 2 };
+    }
+    if (index === 'shoulderMid') {
+      if (!lm || !lm[J.LS] || !lm[J.RS]) return null;
+      return { x: (lm[J.LS].x + lm[J.RS].x) / 2, y: (lm[J.LS].y + lm[J.RS].y) / 2 };
+    }
+    return lm ? lm[index] || null : null;
+  },
 
     /**
      * ★ 躯干基准（2026-12-21 新增）

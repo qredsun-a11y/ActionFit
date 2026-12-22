@@ -184,7 +184,7 @@ const REQUIRED = {
     window.__rpModel=${process.env.SHOW_MODEL === '0' ? 'false' : 'true'};
     var box=document.getElementById('rp-verify-overlay'); if(box) box.remove();
     box=document.createElement('div'); box.id='rp-verify-overlay';
-    box.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:rgba(0,0,0,.62);color:#fff;font-family:monospace;padding:14px 16px;pointer-events:none;border-bottom:4px solid #22d3ee;';
+    box.style.cssText='position:fixed;top:8px;right:8px;left:auto;width:320px;z-index:99999;background:rgba(0,0,0,.92);color:#fff;font-family:monospace;padding:14px 16px;pointer-events:none;border-radius:6px;';
     box.innerHTML='<div id="rvo-title" style="font-size:26px;font-weight:bold;color:#22d3ee;"></div>'+
       '<div id="rvo-hint" style="font-size:16px;color:#FFD700;margin-top:6px;"></div>'+
       '<div id="rvo-sub" style="font-size:17px;color:#FFD700;margin-top:6px;"></div>'+
@@ -288,10 +288,21 @@ const REQUIRED = {
     await cleanup(); ws.close(); process.exit(3);
   }
 
+  // ★ 固定点位：本脚本屏蔽了 _startLevel（lockLayout 正常在里面调用），
+  //   这里用校准成功帧手动锁定锚点/scale，使八动作点位全程不动。
+  const lockRaw = await ev(`(function(){var rp=MF.RewardPoints,p=MF.App.pose;
+    if(!rp||!p||typeof rp.lockLayout!=='function') return JSON.stringify({locked:false});
+    var ok=rp.lockLayout(p.lastLandmarks);
+    return JSON.stringify({locked:ok,layout:!!rp._layout,scale:+(rp._scale||1).toFixed(3)});})()`);
+  console.log('LOCK_LAYOUT=' + lockRaw);
+  let lockMeta = {};
+  try { lockMeta = JSON.parse(lockRaw || '{}'); } catch { lockMeta = {}; }
+
   await ev("(function(){MF.App.game.state='idle';return true;})()");
 
   // ── 4) 逐动作检查 ────────────────────────────────────────────────────
   const results = [];
+  let squatShotTaken = false;   // 下蹲截图标记（汇总要用，必须在循环外声明）
   for (let i = 0; i < ACTIONS.length; i++) {
     const ac = ACTIONS[i];
     const ids = REQUIRED[ac.key];
@@ -370,6 +381,20 @@ const REQUIRED = {
               if (s.coord && s.coord[k]) bestCoord[k] = s.coord[k];
             }
           });
+          // ★ 下蹲目视确认：真人蹲到位（lowCenter 距离 < 1.2）时抓一帧，供目视核对机甲原头不露出。
+          if (ac.key === 'squat' && !squatShotTaken && s.dist && s.dist.lowCenter != null && s.dist.lowCenter < 1.2) {
+            try {
+              const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: false });
+              const b64 = shot.result && shot.result.data;
+              if (b64) {
+                const shotPath = path.join(__dirname, 'squat-head-visual.png');
+                fs.writeFileSync(shotPath, Buffer.from(b64, 'base64'));
+                console.log('SQUAT_SHOT=' + shotPath + ' dist=' + s.dist.lowCenter);
+                squatShotTaken = true;
+              }
+            } catch (e) { console.log('SQUAT_SHOT_ERR=' + e.message); }
+          }
+
           const distTxt = Object.keys(s.dist || {}).map((k) => {
             const v = s.dist[k];
             return k + '=' + (Number.isFinite(v) ? v.toFixed(2) : '--');
@@ -417,6 +442,7 @@ const REQUIRED = {
   // ── 5) 汇总数据 + 保留提示层显示结果 ────────────────────────────────
   const summary = {
     ts: new Date().toISOString(), windowSec, frame, frameCheck: { frameOK, inFrame, thOK, visOK },
+    lockMeta, squatShotTaken,
     results, measured: results.length, total: ACTIONS.length,
     passCount: results.filter((r) => r.pass).length,
     notMeasured: ACTIONS.slice(results.length).map((a) => a.key),
