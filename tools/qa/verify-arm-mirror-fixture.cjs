@@ -9,8 +9,9 @@
  *     proj.LW = 屏幕右侧（模型左臂）、proj.RW = 屏幕左侧（模型右臂）。
  *   若只做 BONE_OF 交叉（15→mixamorigRightHand、16→mixamorigLeftHand）⇒
  *     _joint(15) = proj.RW、_joint(16) = proj.LW（模式 mirrored）。
- *   ★ 2026-12-22 定案：模型投影系定尺与点位随体型缩放互斥，产品 _joint 已统一走
- *     真人骨架系（模式 real，与脚组 P5 同源）。本脚本三模式对比仅为留存证据。
+ *   ★ 2026-12-22 二修：上举四点改 anchor:'model'（与 landmarkScreen 同源、向模型
+ *     中心收拢），其余点仍走真人骨架系（脚组 P5）。新增 'product' 模式按点 anchor
+ *     自动选关节源，与当前产品 _midJoint 一致；old/mirrored/real 仅作历史对比。
  *
  * 用法：node tools/qa/verify-arm-mirror-fixture.cjs
  */
@@ -99,8 +100,9 @@ function evalFixture(fx, action, mode) {
     const cat = f.still ? 'stand' : (f.t >= cls.actFromAbs && f.t <= cls.actToAbs ? 'action' : 'stand');
     const pending = [];
     for (const p of allPts) {
-      const pos = core.pointPos(p, lay);
-      const j = joint(f, JMAP[p.joint], mode);
+      const pos = core.pointPos(p, lay, f);
+      const jmode = mode === 'product' ? (p.anchor === 'model' ? 'mirrored' : 'real') : mode;
+      const j = joint(f, JMAP[p.joint], jmode);
       const isActive = required.includes(p.id);
       const inNow = isActive ? core.inside(p, pos, j) : false;
       if (inNow) frameInside[p.id][cat]++;
@@ -113,8 +115,9 @@ function evalFixture(fx, action, mode) {
     if (required.length === 1) {
       const peer = allPts.find(q => q.group === grp.group && q.id !== required[0]);
       if (peer && cross[peer.id]) {
-        const peerPos = core.pointPos(peer, lay);
-        const peerJ = joint(f, JMAP[peer.joint], mode);
+        const peerPos = core.pointPos(peer, lay, f);
+        const peerJmode = mode === 'product' ? (peer.anchor === 'model' ? 'mirrored' : 'real') : mode;
+        const peerJ = joint(f, JMAP[peer.joint], peerJmode);
         if (peerJ && core.inside(peer, peerPos, peerJ)) cross[peer.id][cat]++;
       }
     }
@@ -141,7 +144,7 @@ module.exports = { evalFixture, ALL_POINTS, GROUPS, joint };
 if (require.main !== module) return;
 
 const ACTIONS = ['leftraise', 'rightraise', 'bothraise', 'armstretch'];
-const MODES = ['old', 'mirrored', 'real'];
+const MODES = ['old', 'mirrored', 'real', 'product'];
 const results = {};
 for (const a of ACTIONS) {
   const fx = core.loadFixture(a);
@@ -170,22 +173,20 @@ for (const a of ACTIONS) {
 const checks = [];
 const chk = (name, ok, info) => { checks.push({ name, ok, info }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : '')); };
 const R = results;
-chk('leftraise 真人系命中左上点', R.leftraise.real.hitsAction > 0, 'hits=' + R.leftraise.real.hitsAction);
-chk('leftraise 模型投影系不命中(切真人系必要性)', R.leftraise.mirrored.hitsAction === 0, 'modelHits=' + R.leftraise.mirrored.hitsAction);
-chk('rightraise 真人系命中右上点', R.rightraise.real.hitsAction > 0, 'hits=' + R.rightraise.real.hitsAction);
-chk('rightraise 模型投影系不命中(切真人系必要性)', R.rightraise.mirrored.hitsAction === 0, 'modelHits=' + R.rightraise.mirrored.hitsAction);
-chk('单手举左右不串台', R.leftraise.real.cross.rightUpper.action === 0 && R.rightraise.real.cross.leftUpper.action === 0,
-  'L->R=' + R.leftraise.real.cross.rightUpper.action + ' R->L=' + R.rightraise.real.cross.leftUpper.action);
-chk('bothraise 真人系双点均命中', R.bothraise.real.hitsAction > 0
-  && R.bothraise.real.frameInside.bothLeftUp.action > 0
-  && R.bothraise.real.frameInside.bothRightUp.action > 0,
-  'hits=' + R.bothraise.real.hitsAction + ' L=' + R.bothraise.real.frameInside.bothLeftUp.action + ' R=' + R.bothraise.real.frameInside.bothRightUp.action);
-chk('armstretch 真人系双侧均命中', R.armstretch.real.hitsAction > 0
-  && R.armstretch.real.frameInside.leftSide.action > 0
-  && R.armstretch.real.frameInside.rightSide.action > 0,
-  'hits=' + R.armstretch.real.hitsAction);
-chk('四动作站立零误触', ACTIONS.every(a => R[a].real.hitsStand === 0),
-  ACTIONS.map(a => a + '=' + R[a].real.hitsStand).join(' '));
+chk('leftraise 产品口径命中左上点', R.leftraise.product.hitsAction > 0, 'hits=' + R.leftraise.product.hitsAction);
+chk('rightraise 产品口径命中右上点', R.rightraise.product.hitsAction > 0, 'hits=' + R.rightraise.product.hitsAction);
+chk('单手举左右不串台', R.leftraise.product.cross.rightUpper.action === 0 && R.rightraise.product.cross.leftUpper.action === 0,
+  'L->R=' + R.leftraise.product.cross.rightUpper.action + ' R->L=' + R.rightraise.product.cross.leftUpper.action);
+chk('bothraise 产品口径双点均命中', R.bothraise.product.hitsAction > 0
+  && R.bothraise.product.frameInside.bothLeftUp.action > 0
+  && R.bothraise.product.frameInside.bothRightUp.action > 0,
+  'hits=' + R.bothraise.product.hitsAction + ' L=' + R.bothraise.product.frameInside.bothLeftUp.action + ' R=' + R.bothraise.product.frameInside.bothRightUp.action);
+chk('armstretch 产品口径双侧均命中', R.armstretch.product.hitsAction > 0
+  && R.armstretch.product.frameInside.leftSide.action > 0
+  && R.armstretch.product.frameInside.rightSide.action > 0,
+  'hits=' + R.armstretch.product.hitsAction);
+chk('四动作站立零误触', ACTIONS.every(a => R[a].product.hitsStand === 0),
+  ACTIONS.map(a => a + '=' + R[a].product.hitsStand).join(' '));
 
 const passed = checks.filter(c => c.ok).length;
 console.log('\nSUMMARY=' + JSON.stringify({ pass: passed, total: checks.length, failed: checks.filter(c => !c.ok).map(c => c.name) }));

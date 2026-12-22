@@ -39,22 +39,20 @@ const GEO = {
 // ── 点位定义（与 js/reward-points.js 保持同步） ──
 // ★ 设计原则：点位 = 【动作做完时手脚该在的目标位】，不是「手现在在哪」。
 //   站着时手脚不在目标位 → 站着不命中；做对动作才命中。这才有玩法。
-// ★ 锚点分两种：
-//   'torso'  躯干中心（肩中点+髋中点的中间）→ 抬手/展臂/抬脚用。
-//             肢体动作不影响基准，走路时脚部点位不会跟着腿跑。
+// ★ 锚点分三种：
+//   'torso'  躯干中心（肩中点+髋中点的中间）→ 抬手/展臂/抬脚用，按 torsoH 缩放。
 //   'ground' 双踝中点 → 跳跃/下蹲用。
 //             角色整体升降时脚不动，头/髋相对脚位移 → 距离缩短 → 命中。
 //             若锚躯干则相对距离恒定 → 死锁（永远碰不到）。
+//   'model'  3D 模型投影躯干中心（定尺，不随体型缩放）→ 上举四点位用，
+//             与 landmarkScreen() 同源，保证画面点位置 == 模型手腕可达位置。
 // ★ 镜像（2026-12-22）：统一真人镜像系「左负右正」，与 js/reward-points.js 同步。
 const POINTS = [
-  // 单手举过头：腕到头顶略上方，靠近中线
-  { id: 'leftUpper',  anchor: 'torso',  joint: 'LW',   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 'RW',   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  // 双手举过头：坐标捕获反推真机手腕实际位置（参考体型 base±0.12 / dy≈-0.085）。
-  // ★ 独立点位，不与单手举共用；点位贴到手腕可达位置，不顶到头顶。
-  // ★ ry 收紧到 0.028：举过头手腕相对站立位纵向仅抬高 ~0.044，ry 太大（0.070）会站立误触。
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 'LW',   dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 'RW',   dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  // 上举四类（2026-12-22 改 model 锚，向模型中心收拢）：见 eval-arm-model-points.cjs
+  { id: 'leftUpper',  anchor: 'model',  joint: 'LW',   dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
+  { id: 'rightUpper', anchor: 'model',  joint: 'RW',   dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  { id: 'bothLeftUp',  anchor: 'model',  joint: 'LW',   dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050 },
+  { id: 'bothRightUp', anchor: 'model',  joint: 'RW',   dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
   // 展臂平举：腕到体侧外。必须够外，否则站着（手贴身）就已命中。
   { id: 'leftSide',   anchor: 'torso',  joint: 'LW',   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 'RW',   dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
@@ -78,17 +76,35 @@ const BASE = { x: (TORSO.x + HIP.x) / 2, y: (TORSO.y + HIP.y) / 2 };   // 躯干
 // ★ 根节点不随骨骼姿态变化（抬腿/下蹲不影响），
 //   而躯干基准会随下蹲一起下沉 → 若低点锚躯干则相对距离恒定 → 死锁。
 const GROUND = { x: 0.522, y: 0.755 };
+// 模型投影系参考几何（2026-12-21 真机同步 fixture 站姿模型投影，定尺）。
+// ★ BONE_OF 已交叉：LANDMARK_SCREEN(15/LW)=旧 proj.RW（屏幕左）、(16/RW)=旧 proj.LW（屏幕右）
+const MODEL_BASE = { x: 0.499, y: 0.429 };
+const MODEL_STAND = {
+  LW: { x: MODEL_BASE.x - 0.192, y: MODEL_BASE.y + 0.037 },
+  RW: { x: MODEL_BASE.x + 0.181, y: MODEL_BASE.y + 0.033 },
+};
+const MODEL_ACTION = {
+  leftraise:  { LW: { x: MODEL_BASE.x - 0.164, y: MODEL_BASE.y - 0.115 } },
+  rightraise: { RW: { x: MODEL_BASE.x + 0.135, y: MODEL_BASE.y - 0.177 } },
+  bothraise:  {
+    LW: { x: MODEL_BASE.x - 0.121, y: MODEL_BASE.y - 0.238 },
+    RW: { x: MODEL_BASE.x + 0.091, y: MODEL_BASE.y - 0.215 },
+  },
+};
 
 const REF_TORSO_H = +(HIP.y - TORSO.y).toFixed(4);   // ≈0.133
 const SCALE_MIN = 0.7, SCALE_MAX = 2.8;
 
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function scaleOf(th) { return clamp(th / REF_TORSO_H, SCALE_MIN, SCALE_MAX); }
-function anchorOf(p) { return p.anchor === 'ground' ? GROUND : BASE; }
+function anchorOf(p) {
+  if (p.anchor === 'model') return MODEL_BASE;
+  return p.anchor === 'ground' ? GROUND : BASE;
+}
 
-/** 与 reward-points.js 的 _pointScale 同源：收窄到点仍在画面内的上限 */
+/** 与 reward-points.js 的 _pointScale 同源：ground/model 定尺，torso 收窄到画面内 */
 function scaleFor(p, s, a) {
-  if (p.anchor === 'ground') return 1;
+  if (p.anchor === 'ground' || p.anchor === 'model') return 1;
   let sp = s;
   if (p.dx > 0) sp = Math.min(sp, (0.98 - a.x) / p.dx);
   else if (p.dx < 0) sp = Math.min(sp, (0.02 - a.x) / p.dx);
@@ -109,6 +125,10 @@ function pointPos(p, s) {
 
 /** 体型放大 s 倍后，关节相对锚点的位移也放大 s 倍；动作位移同理 */
 function jointAfter(p, s, action) {
+  if (p.anchor === 'model') {
+    return (action && MODEL_ACTION[action] && MODEL_ACTION[action][p.joint])
+      || MODEL_STAND[p.joint];
+  }
   const a = anchorOf(p);
   const sp = scaleFor(p, s, a);
   const j0 = GEO[p.joint];

@@ -50,36 +50,39 @@
    *   ① 走一步脚踝一动，点位跟着腿跑，等于点贴在脚上，没有位置感；
    *   ② 锚点与判定点重合，数学上恒在命中椭圆内 → 无需动作就得分。
    *
-   * ★ 镜像（2026-12-22 统一为真人镜像系）：
+   * ★ 镜像（2026-12-22 两套坐标系，勿混用）：
    *   pose.js 已做 x→1-x，真人左臂在屏幕左；BONE_MAP 把真人左腕交叉驱动到模型右臂，
-   *   landmarkScreen() 亦已同步交叉映射。成对点位统一「左负右正」：
-   *   左侧点 dx 取负、右侧点 dx 取正（与脚组 P5 口径一致）。
-   *   ★ 旧版把手臂点按「模型投影未镜像系」标定（左正右负），导致单手举点位
-   *     落在没举起的那条臂上方、判定关节取反侧手腕 → 左右手举永远不得分。
+   *   landmarkScreen() 亦已同步交叉映射。成对点位统一「左负右正」。
+   *   - anchor:'torso' / 'ground' → 真人骨架系，dx/dy/rx/ry 按 torsoH 缩放（脚组 P5 等）。
+   *   - anchor:'model' → 3D 模型投影系（定尺、不随体型缩放），点位与判定关节都取
+   *     landmarkScreen()，保证「画面上点所在位置 == 模型手腕能碰到的位置」。
+   *   ★ 2026-12-22 真机反馈「单手举/双手举都触不到奖励区域，需向模型中心移动」：
+   *     旧版上举点锚在真人系并按 scale≈1.6~1.9 放大，画到屏幕上比模型手腕偏外
+   *     (双手举 0.08~0.17)、且单手举被顶到模型头顶上方 dy≈-0.36（手腕仅到 -0.12~-0.18），
+   *     「点随人体尺寸走」与「模型定尺」互斥。改用 model 锚后四点上举点贴近模型手腕、
+   *     整体更靠近模型中心，跨体型稳定（tools/qa/eval-arm-model-points.cjs 全过）。
    *
    * 坐标系：dx/dy 是相对躯干基准的归一化偏移，rx/ry 是命中半径。
-   * ★ 这些数值是【参考体型 torsoH=0.133 下】的相对量；运行时由 setBodyScale()
-   *   按当前站立躯干高缩放【torso 锚点】的偏移与半径，保证不同站距下判定一致。
-   *   ground 锚点（跳/蹲）保持原尺寸：真机两档已验证可命中，放大会把高点顶出画面。
+   * ★ torso 锚点的数值是【参考体型 torsoH=0.133 下】的相对量；运行时由 setBodyScale()
+   *   按当前站立躯干高缩放偏移与半径。ground / model 锚点保持定尺。
    * 所有数值由真机采集的真实几何 + 人体比例推导，
    * 校验脚本：tools/qa/verify-point-layout.cjs（离线，零浏览器零真人）。
    */
   const POINTS = [
-    // ── 单手举类：腕举到头顶略上方，靠近中线（★ 2026-12-22 镜像修正：左负右正） ──
-    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'torso', joint: J.LW,   dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '左上点' },
-    { id: 'rightUpper', group: 'rightUpper', anchor: 'torso', joint: J.RW,   dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060, label: '右上点' },
+    // ── 单手举类（2026-12-22 改 model 锚，向模型中心/手腕收拢）────────────
+    //   昨天真机同步采集的模型投影：模型躯干中心 (0.499,0.429)，单手举时
+    //   手腕落在 dx≈-0.164/+0.135、dy≈-0.115/-0.177；站立时 dy≈+0.034。
+    //   旧真人系点被 scale≈1.7 放大到 dy=-0.36（模型头顶上方）→ 视觉与判定脱节。
+    //   新点贴合模型手腕且 ry 收紧保证站立不误触（昨天 4 动作 still 全零误触）。
+    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'model', joint: J.LW,   dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055, label: '左上点' },
+    { id: 'rightUpper', group: 'rightUpper', anchor: 'model', joint: J.RW,   dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050, label: '右上点' },
 
-    // ── 双手举类（2026-12-21）：独立点位，用坐标捕获反推真机手腕实际位置定标。
-    //    坐标捕获实测双手举过头那一帧手腕在参考体型 base±0.12 / dy≈-0.085
-    //    （真人镜像系：左手 dx=-0.114/dy=-0.085、右手 dx=+0.129/dy=-0.080）。
-    //    ★ 之前 dx=±0.170/dy=-0.171 是错的：手腕没那么外、也没那么高，
-    //      点被顶到手腕上方 0.086 → 永远够不到（产品口径 minDist 1.4）。
-    //    点位贴到手腕可达位置 dx=±0.12/dy=-0.09，半径略放宽容忍左右不对称。
-    //    单手举点位保持不变，互不影响。
-    // ★ ry 必须收紧到 0.028：双手举过头时手腕相对站立位纵向只抬高 ~0.044、横向几乎不动，
-    //   ry=0.070 时站立就命中（距离 0.70）；ry=0.028 时站立 1.73/1.12 不误触、举手 0.19/0.35 命中。
-    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'torso', joint: J.LW,   dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028, label: '双左上点' },
-    { id: 'bothRightUp', group: 'bothUpper', anchor: 'torso', joint: J.RW,   dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028, label: '双右上点' },
+    // ── 双手举类：模型投影系定点，双侧点向模型中心收拢 ──────────────────
+    //   动作帧模型手腕相对躯干中心 dx=-0.121 / +0.091、dy=-0.238 / -0.215；
+    //   旧真人系点在 dx=-0.198 / +0.264（右侧比手腕外扩 0.174）→ 触不到。
+    //   eval-arm-model-points.cjs：四点动作 minDist 0.04~0.22、站立 ≥1.33、对侧 ≥2.55。
+    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'model', joint: J.LW,   dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050, label: '双左上点' },
+    { id: 'bothRightUp', group: 'bothUpper', anchor: 'model', joint: J.RW,   dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050, label: '双右上点' },
 
     // ── 展臂类：腕平举到体侧外。必须够外，否则站着（手贴身）就已命中 ──
     { id: 'leftSide',   group: 'sidePair',   anchor: 'torso', joint: J.LW,   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060, label: '左侧点' },
@@ -89,8 +92,11 @@
     // ★ 2026-12-22 修正：切到真人骨架系（dx 符号由模型坐标系转为真人镜像坐标系）
     //   真人左踝在屏幕左侧 → 左脚点 dx 取负，右脚点 dx 取正
     //   两脚点间距 ~45px（模型投影 24px），站立不误触，抬脚扫过才能命中
-    { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
-    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
+    // ★ 2026-12-22 真机反馈「原地踏步奖励区域需向右调整」：两点整体右移 +0.020
+    //   （左脚 -0.050→-0.030，右脚 +0.021→+0.041，约 12~17px）。
+    //   verify-foot-plan.cjs --only=P5 十一档跨体型全过：走 14 / 跑 16、站立 0、串台 ≤1%。
+    { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx: -0.030, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
+    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.041, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
 
     // ── 下蹲类：髋下降 0.14 后的位置。锚「地面」→ 脚不动、髋下沉才够得到 ──
     // ★ ry 0.055→0.070（2026-12-21 二修）：真人下蹲实测产品口径 minDist=1.17 差一点够不到，
@@ -105,7 +111,9 @@
     leftUpper:  { actions: [A.LEFTRASE],   required: ['leftUpper'],  cooldown: 0.35 },
     rightUpper: { actions: [A.RIGHTRASE],  required: ['rightUpper'], cooldown: 0.35 },
     sidePair:   { actions: [A.ARMSTRETCH], required: ['leftSide','rightSide'], cooldown: 0.50, window: 0.20 },
-    bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.20 },
+    // ★ 2026-12-22：window 0.20→0.50。真人双手举起有先后（昨天 fixture 实测
+    //   两手腕进圈相差 0.289s），0.20s 会让先进入的点一直停留无法 re-arm → 永不得分。
+    bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.50 },
     foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90, window: 1.2 },
     low:        { actions: [A.SQUAT],      required: ['lowCenter'],  cooldown: 0.80 },
     high:       { actions: [A.JUMP],       required: ['highCenter'], cooldown: 0.70 },
@@ -210,9 +218,11 @@
         ? { x: (la.x + ra.x) / 2, y: (la.y + ra.y) / 2 }
         : (la || ra || null);
       if (!torsoBase || !groundBase || !ankleMid) return false;
+      const modelTorsoBase = this._modelTorsoBase() || torsoBase;
       this._layout = {
         torsoBase: { x: torsoBase.x, y: torsoBase.y },
         groundBase: { x: groundBase.x, y: groundBase.y },
+        modelTorsoBase: { x: modelTorsoBase.x, y: modelTorsoBase.y },
         scale: this._scale || 1,
         ankleMid: { x: ankleMid.x, y: ankleMid.y },
       };
@@ -358,17 +368,36 @@
       return la || ra || null;
     },
 
-    _midJoint(lm, key) {
+    /** 模型投影系躯干中心（定尺，与 landmarkScreen 同源；模型未 ready 时返回 null） */
+    _modelTorsoBase() {
+      const a = MF.GLBAvatar;
+      if (!a || typeof a.landmarkScreen !== 'function' || !a.isReady || !a.isReady()) return null;
+      const sh = a.landmarkScreen('shoulderMid'), hp = a.landmarkScreen('hipMid');
+      return (sh && hp) ? { x: (sh.x + hp.x) / 2, y: (sh.y + hp.y) / 2 } : (sh || hp || null);
+    },
+
+    /**
+     * 取判定关节坐标。anchor:'model' 的点必须与 landmarkScreen() 同源，
+     * 否则「画在模型手上的点」却用真人骨架判定，视觉与命中脱节。
+     */
+    _midJoint(lm, key, p) {
+      if (p && p.anchor === 'model') {
+        const a = MF.GLBAvatar;
+        if (a && typeof a.landmarkScreen === 'function' && a.isReady && a.isReady()) {
+          const s = a.landmarkScreen(key);
+          if (s) return s;
+        }
+      }
       return this._joint(key, lm);
     },
 
     /**
-     * 单个点位的实际缩放系数：ground 锚保持 1；torso 锚按 _scale 缩放，
+     * 单个点位的实际缩放系数：ground / model 锚保持 1（定尺）；torso 锚按 _scale 缩放，
      * 但要收窄到「点仍在画面内」的上限，避免把点顶出屏幕后靠 clamp 造成
      * 「关节与点重合 → 站着就命中 / 做动作反而够不到」。
      */
     _pointScale(p, base, forcedScale) {
-      if (p.anchor === 'ground') return 1;
+      if (p.anchor === 'ground' || p.anchor === 'model') return 1;
       let s = forcedScale || this._scale || 1;
       if (p.dx > 0) s = Math.min(s, (0.98 - base.x) / p.dx);
       else if (p.dx < 0) s = Math.min(s, (0.02 - base.x) / p.dx);
@@ -383,9 +412,15 @@
       // ★ 固定布局：有 _layout 时锚点读校准锁定值，八动作期间绝对不动；
       //   无 _layout（未校准/离线 fixture）时回退到逐帧计算，保持旧行为兼容。
       const lay = this._layout;
-      const base = lay
-        ? (p.anchor === 'ground' ? lay.groundBase : lay.torsoBase)
-        : (p.anchor === 'ground' ? this._groundBase(lm) : this._torsoBase(lm));
+      // ★ model 锚点必须逐帧跟随【当前帧模型躯干中心】，不能用 lockLayout 锁定的静态值：
+      //   模型根 y 随重心/下蹲浮动（ROOT_Y_GAIN=0.60），动作帧躯干中心可漂移 ~0.04，
+      //   锁死基准会让手腕相对点上下错位（ry=0.05 时直接够不到）。
+      //   点与判定关节都取 landmarkScreen 同源，跟随躯干中心后相对关系恒定。
+      const base = p.anchor === 'model'
+        ? (this._modelTorsoBase() || (lay && lay.modelTorsoBase) || this._torsoBase(lm))
+        : lay
+          ? (p.anchor === 'ground' ? lay.groundBase : lay.torsoBase)
+          : (p.anchor === 'ground' ? this._groundBase(lm) : this._torsoBase(lm));
       if (!base) return null;
       // 固定布局时 scale 也用锁定的值，避免阶段间重算导致点位漂移。
       const sp = lay ? this._pointScale(p, base, lay.scale) : this._pointScale(p, base);
@@ -394,7 +429,7 @@
 
     _inside(p, lm) {
       const pos = this._pointPos(p, lm);
-      const joint = this._midJoint(lm, p.joint);
+      const joint = this._midJoint(lm, p.joint, p);
       if (!pos || !joint) return false;
       // 半径用与点位相同的实际缩放系数：归一化距离与体型无关，「站着不命中」判据保持成立。
       const s = pos.s || 1;

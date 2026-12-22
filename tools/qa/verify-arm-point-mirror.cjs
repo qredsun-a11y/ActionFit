@@ -124,7 +124,7 @@ const RIGHT_UP = actionLm([[16, -0.06, -0.20], [14, -0.03, -0.10]]);
     'j15=' + fmt(jm.j15) + ' j16=' + fmt(jm.j16) + ' sideOk=' + jm.sideOk);
 
   // 静态校验产品点位定义：成对点位必须「左负右正」
-  const src = await ev(`fetch('js/reward-points.js?v=20261222c').then(r=>r.text())`);
+  const src = await ev(`fetch('js/reward-points.js?v=20261222f').then(r=>r.text())`);
   const getDx = (id) => {
     const m = src.match(new RegExp("id: '" + id + "'[^\\n]*dx:\\s*([+-]?[0-9.]+)"));
     return m ? parseFloat(m[1]) : NaN;

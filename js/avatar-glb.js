@@ -193,6 +193,12 @@ const GLBAvatar = {
   // 用 slerp 向新目标插值，滤掉高频抖动（首字母直接赋值，避免从 bind 慢转）。
   _boneSmoothQ: {},
   BONE_SMOOTH: 0.35,      // 骨骼旋转 slerp 系数（越小越稳，0.35≈滤掉大部分逐帧抖动且跟手）
+  // ★ 手臂专用更稳参数（2026-12-22）：真人右臂上举时 MediaPipe 腕/肘误检跳变会使
+  //   模型手臂「乱动」（fixture 实测前臂帧间最大跳变 69.4°）。手臂只做视觉同步，
+  //   略强的平滑不影响判定，且不动腿/根参数以保持下蹲、跳跃、踏步的跟手性。
+  ARM_LM_SMOOTH: 0.20,     // 手臂关键点(11~16) EMA 系数
+  ARM_DIR_DEADZONE_DEG: 3.5, // 手臂骨骼方向死区(°)
+  ARM_BONE_SMOOTH: 0.22,   // 手臂骨骼旋转 slerp 系数
   // 🔧 根治静止乱动（2026-12-15）：3D 用的是 MediaPipe 原始帧（带静止噪声）。
   //    单靠输出四元数 slerp 压不住「真人不动、腿仍微抖」。改为在入口对 landmark
   //    做时间平滑（EMA）+ 对骨骼方向加死区（变化小于阈值时保持上一帧）。
@@ -1532,9 +1538,10 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
         const q = lm[i], s = this._lmSmooth[i];
         if (!q) continue;
         if (!s) { this._lmSmooth[i] = { x: q.x, y: q.y, z: q.z, visibility: q.visibility }; continue; }
-        s.x += (q.x - s.x) * this.LM_SMOOTH;
-        s.y += (q.y - s.y) * this.LM_SMOOTH;
-        s.z += (q.z - s.z) * this.LM_SMOOTH;
+        const a = (i >= 11 && i <= 16) ? this.ARM_LM_SMOOTH : this.LM_SMOOTH;
+        s.x += (q.x - s.x) * a;
+        s.y += (q.y - s.y) * a;
+        s.z += (q.z - s.z) * a;
         s.visibility = q.visibility;
       }
     }
@@ -1648,11 +1655,14 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       dir.normalize();
       // 🔧 方向死区：与上一帧方向夹角小于阈值时视为静止噪声，沿用上一帧方向，
       //    彻底消除「真人不动、骨骼仍随 landmark 微抖乱转」。真人大动作不会被锁住。
+      const isArm = name.indexOf('Arm') >= 0;
+      const deadzone = isArm ? this.ARM_DIR_DEADZONE_DEG : this.DIR_DEADZONE_DEG;
+      const smooth = isArm ? this.ARM_BONE_SMOOTH : this.BONE_SMOOTH;
       const prevDir = this._boneDir[name];
       if (prevDir) {
         const cosA = THREE.MathUtils.clamp(dir.dot(prevDir), -1, 1);
         const angDeg = Math.acos(cosA) * 180 / Math.PI;
-        if (angDeg < this.DIR_DEADZONE_DEG) {
+        if (angDeg < deadzone) {
           dir.copy(prevDir);
         } else {
           this._boneDir[name] = dir.clone();
@@ -1671,7 +1681,7 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       // 骨骼旋转 slerp 平滑：首帧直接落位，之后向目标插值滤掉原始关键点抖动。
       const prev = this._boneSmoothQ[name];
       if (prev) {
-        bone.quaternion.copy(prev).slerp(localTarget, this.BONE_SMOOTH);
+        bone.quaternion.copy(prev).slerp(localTarget, smooth);
       } else {
         bone.quaternion.copy(localTarget);
       }

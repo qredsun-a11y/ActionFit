@@ -46,14 +46,14 @@ const ACTIONS = [
 
 // 与 js/reward-points.js 的 POINTS 保持同步（2026-12-22 镜像统一：真人系左负右正）
 const POINTS = [
-  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'leftUpper',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
+  { id: 'rightUpper', anchor: 'model',  joint: 16,         dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  { id: 'bothLeftUp',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050 },
+  { id: 'bothRightUp', anchor: 'model',  joint: 16,         dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
   { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.030, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.041, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   { id: 'highCenter', anchor: 'ground', joint: 0,          dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];
@@ -291,7 +291,7 @@ const REQUIRED = {
         if(lm.length&&rp){
           window.__rpIds.forEach(function(id){
             var pt=window.__rpPoints.filter(function(x){return x.id===id;})[0];
-            var pos=rp._pointPos(pt,lm), j=rp._joint(pt.joint,lm);
+            var pos=rp._pointPos(pt,lm), j=rp._midJoint(lm,pt.joint,pt);
             if(pos&&j) out.dist[id]=+Math.hypot((j.x-pos.x)/pt.rx,(j.y-pos.y)/pt.ry).toFixed(3);
           });
         }

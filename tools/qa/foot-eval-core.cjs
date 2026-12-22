@@ -104,8 +104,10 @@ function classify(fx) {
  */
 function lockLayout(cls, fx, system) {
   const still = cls.still.length ? cls.still : cls.frames;
-  const torsoBase = [], groundBase = [], ankleMid = [];
+  const torsoBase = [], groundBase = [], ankleMid = [], modelTorsoBase = [];
   for (const f of still) {
+    // modelTorsoBase 始终取同步采集的模型投影锚点（供 anchor:'model' 点位用）
+    if (f.anchor && f.anchor.torsoBase) modelTorsoBase.push(f.anchor.torsoBase);
     if (system === 'model') {
       if (!f.anchor) continue;
       if (f.anchor.torsoBase) torsoBase.push(f.anchor.torsoBase);
@@ -126,19 +128,26 @@ function lockLayout(cls, fx, system) {
   const scale = th > 0 ? clamp(th / REF_TORSO_H, SCALE_MIN, SCALE_MAX) : 1;
   return {
     torsoBase: med(torsoBase), groundBase: med(groundBase), ankleMid: med(ankleMid),
+    modelTorsoBase: med(modelTorsoBase),
     scale, torsoH: th,
   };
 }
 
 // ── 取关节（产品 _joint 同源，支持两套坐标系）──────────────────────────────
 function jointOf(f, key, system) {
-  if (system === 'model') {
+  if (system === 'model' || system === 'modelMirrored') {
     const pr = f.proj;
     if (!pr) return null;
     if (key === 'hipMid') return pr.hipMid || null;
     if (key === 'shoulderMid') return pr.shoulderMid || null;
     if (key === 'ankleMid') {
       return (pr.LA && pr.RA) ? { x: (pr.LA.x + pr.RA.x) / 2, y: (pr.LA.y + pr.RA.y) / 2 } : (pr.LA || pr.RA || null);
+    }
+    // fixture 的 proj 是 BONE_OF 交叉前采集的；当前产品 BONE_OF 已交叉
+    // ⇒ landmarkScreen(15/LW)=旧 proj.RW、landmarkScreen(16/RW)=旧 proj.LW
+    if (system === 'modelMirrored') {
+      const swap = { LW: 'RW', RW: 'LW', LA: 'RA', RA: 'LA' }[key];
+      if (swap) return pr[swap] || null;
     }
     return pr[key] || null;                    // 'LA' / 'RA' / 'NOSE' / 'LW' / 'RW'
   }
@@ -153,7 +162,7 @@ function jointOf(f, key, system) {
 
 // ── 点位缩放（产品 _pointScale 同源）────────────────────────────────────────
 function pointScale(p, base, forcedScale) {
-  if (p.anchor === 'ground') return 1;
+  if (p.anchor === 'ground' || p.anchor === 'model') return 1;
   let s = forcedScale || 1;
   if (p.dx > 0) s = Math.min(s, (0.98 - base.x) / p.dx);
   else if (p.dx < 0) s = Math.min(s, (0.02 - base.x) / p.dx);
@@ -163,8 +172,11 @@ function pointScale(p, base, forcedScale) {
 }
 
 // ── 点位位置（产品 _pointPos 同源，锁定布局）────────────────────────────────
-function pointPos(p, lay) {
-  const base = p.anchor === 'ground' ? lay.groundBase : lay.torsoBase;
+function pointPos(p, lay, f) {
+  // model 锚点逐帧跟随当前帧模型躯干中心（与产品 _pointPos 一致，抗根 y 浮动）
+  const base = p.anchor === 'model'
+    ? ((f && f.anchor && f.anchor.torsoBase) || lay.modelTorsoBase || lay.torsoBase)
+    : (p.anchor === 'ground' ? lay.groundBase : lay.torsoBase);
   if (!base) return null;
   const s = pointScale(p, base, lay.scale);
   return { x: base.x + p.dx * s, y: base.y + p.dy * s, s, rx: p.rx, ry: p.ry };
@@ -219,7 +231,7 @@ function simulate(fx, cfg) {
     lay.groundBase = applyCover(lay.groundBase, cov);
     lay.ankleMid = applyCover(lay.ankleMid, cov);
   }
-  const points = cfg.points.map(p => coverPoint(p, cov));
+  const points = cfg.points.map(p => p.anchor === 'model' ? p : coverPoint(p, cov));
   const required = cfg.required || points.map(p => p.id);
   const cd = cfg.cooldown != null ? cfg.cooldown : 0.90;
   const win = cfg.window != null ? cfg.window : FOOT_WINDOW;
@@ -232,10 +244,12 @@ function simulate(fx, cfg) {
     const cat = f.still ? 'still' : (f.t >= cls.actFromAbs && f.t <= cls.actToAbs ? 'action' : 'other');
     const hits = {};
     for (const p of points) {
-      const pos = pointPos(p, lay);
-      let j = jointOf(f, p.joint, system);
-      if (j && cov) j = applyCover(j, cov);
-      if (j && k !== 1 && lay.torsoBase) {
+      const pos = pointPos(p, lay, f);
+      // anchor:'model' 的点位与 landmarkScreen 同源（模型定尺、已在舞台坐标系）
+      const isModelAnchor = p.anchor === 'model';
+      let j = jointOf(f, p.joint, isModelAnchor ? 'modelMirrored' : system);
+      if (j && cov && !isModelAnchor) j = applyCover(j, cov);
+      if (j && k !== 1 && !isModelAnchor && lay.torsoBase) {
         // 以锁定躯干基准为中心等比缩放关节位置（模拟「人走近/走远」）
         j = { x: lay.torsoBase.x + (j.x - lay.torsoBase.x) * k,
               y: lay.torsoBase.y + (j.y - lay.torsoBase.y) * k };

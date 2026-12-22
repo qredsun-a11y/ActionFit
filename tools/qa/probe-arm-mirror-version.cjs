@@ -42,19 +42,23 @@ const WebSocket = require('ws');
     console.log('=== ' + name + ' === ' + s.url);
     const checks = name === 'reward-points.js'
       ? [
-          ['leftUpper dx=-0.028', /id:\s*'leftUpper'[^}]*dx:\s*-0\.028/.test(src)],
-          ['rightUpper dx=+0.028', /id:\s*'rightUpper'[^}]*dx:\s*0\.028/.test(src)],
-          ['bothLeftUp dx=-0.120', /id:\s*'bothLeftUp'[^}]*dx:\s*-0\.120/.test(src)],
+          ['leftUpper anchor=model dx=-0.150', /id:\s*'leftUpper'[^}]*anchor:\s*'model'[^}]*dx:\s*-0\.150/.test(src)],
+          ['rightUpper anchor=model dx=+0.140', /id:\s*'rightUpper'[^}]*anchor:\s*'model'[^}]*dx:\s*0\.140/.test(src)],
+          ['bothLeftUp anchor=model dx=-0.150', /id:\s*'bothLeftUp'[^}]*anchor:\s*'model'[^}]*dx:\s*-0\.150/.test(src)],
+          ['bothRightUp anchor=model dx=+0.100', /id:\s*'bothRightUp'[^}]*anchor:\s*'model'[^}]*dx:\s*0\.100/.test(src)],
           ['leftSide dx=-0.200', /id:\s*'leftSide'[^}]*dx:\s*-0\.200/.test(src)],
-          ['leftFoot dx=-0.050', /id:\s*'leftFoot'[^}]*dx:\s*-0\.050/.test(src)],
-          ['版本戳 20261222c', /20261222c/.test(s.url)],
+          ['leftFoot dx=-0.030', /id:\s*'leftFoot'[^}]*dx:\s*-0\.030/.test(src)],
+          ['rightFoot dx=+0.041', /id:\s*'rightFoot'[^}]*dx:\s*0\.041/.test(src)],
+          ['bothUpper window=0.50', /bothUpper:[^}]*window:\s*0\.50/.test(src)],
+          ['版本戳 20261222f', /20261222f/.test(s.url)],
         ]
       : [
           ['BONE_OF 15->RightHand', /15:\s*'mixamorigRightHand'/.test(src)],
           ['BONE_OF 16->LeftHand', /16:\s*'mixamorigLeftHand'/.test(src)],
-          ['BONE_OF 27->RightFoot', /27:\s*'mixamorigRightFoot'/.test(src)],
-          ['BONE_OF 28->LeftFoot', /28:\s*'mixamorigLeftFoot'/.test(src)],
-          ['版本戳 20261222c', /20261222c/.test(s.url)],
+          ['ARM_LM_SMOOTH=0.20', /ARM_LM_SMOOTH:\s*0\.20/.test(src)],
+          ['ARM_DIR_DEADZONE_DEG=3.5', /ARM_DIR_DEADZONE_DEG:\s*3\.5/.test(src)],
+          ['ARM_BONE_SMOOTH=0.22', /ARM_BONE_SMOOTH:\s*0\.22/.test(src)],
+          ['版本戳 20261222f', /20261222f/.test(s.url)],
         ];
     checks.forEach(([label, ok]) => {
       if (!ok) allOk = false;

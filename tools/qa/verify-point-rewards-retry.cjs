@@ -49,14 +49,14 @@ const ACTIONS = ALL_ACTIONS.filter((a) => RETRY_KEYS.indexOf(a.key) >= 0);
 
 // 与 js/reward-points.js 的 POINTS 保持同步（2026-12-22 镜像统一：真人系左负右正）
 const POINTS = [
-  { id: 'leftUpper',  anchor: 'torso',  joint: 15,         dx: -0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'rightUpper', anchor: 'torso',  joint: 16,         dx:  0.028, dy: -0.171, rx: 0.065, ry: 0.060 },
-  { id: 'bothLeftUp',  anchor: 'torso',  joint: 15,         dx: -0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
-  { id: 'bothRightUp', anchor: 'torso',  joint: 16,         dx:  0.120, dy: -0.090, rx: 0.095, ry: 0.028 },
+  { id: 'leftUpper',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
+  { id: 'rightUpper', anchor: 'model',  joint: 16,         dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  { id: 'bothLeftUp',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050 },
+  { id: 'bothRightUp', anchor: 'model',  joint: 16,         dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
   { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.021, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.030, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.041, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   { id: 'highCenter', anchor: 'ground', joint: 0,          dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];
@@ -185,17 +185,21 @@ const REQUIRED = {
     window.__rpModel=${process.env.SHOW_MODEL === '0' ? 'false' : 'true'};
     var box=document.getElementById('rp-verify-overlay'); if(box) box.remove();
     box=document.createElement('div'); box.id='rp-verify-overlay';
-    box.style.cssText='position:fixed;top:8px;right:8px;left:auto;width:320px;z-index:99999;background:rgba(0,0,0,.92);color:#fff;font-family:monospace;padding:14px 16px;pointer-events:none;border-radius:6px;';
-    box.innerHTML='<div id="rvo-title" style="font-size:26px;font-weight:bold;color:#22d3ee;"></div>'+
-      '<div id="rvo-hint" style="font-size:16px;color:#FFD700;margin-top:6px;"></div>'+
-      '<div id="rvo-sub" style="font-size:17px;color:#FFD700;margin-top:6px;"></div>'+
-      '<div id="rvo-dist" style="font-size:22px;color:#7CFC00;margin-top:8px;font-weight:bold;"></div>'+
-      '<div id="rvo-status" style="font-size:19px;color:#9FE8FF;margin-top:8px;"></div>';
+    // ★ 调试浮层放屏幕最底部窄条：不遮挡模型上半身与上举奖励点
+    box.style.cssText='position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;z-index:99999;background:rgba(0,0,0,.82);color:#fff;font-family:monospace;padding:5px 10px;pointer-events:none;border-radius:0;line-height:1.35;';
+    box.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;">'+
+      '<span id="rvo-title" style="font-size:14px;font-weight:bold;color:#22d3ee;"></span>'+
+      '<span id="rvo-dist" style="font-size:15px;color:#7CFC00;font-weight:bold;"></span>'+
+      '<span id="rvo-status" style="font-size:12px;color:#9FE8FF;"></span>'+
+      '<span id="rvo-sub" style="font-size:12px;color:#FFD700;"></span>'+
+      '</div><div id="rvo-hint" style="font-size:11px;color:#FFD700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>';
     (document.body||document.documentElement).appendChild(box);
     return 'OK';})()`);
   console.log('PREP=' + prep + ' PTS=' + (await ev('window.__rpPoints ? window.__rpPoints.length : -1')));
   if (prep !== 'OK') { await cleanup(); ws.close(); process.exit(2); }
 
+  let st = null, frame = {}, lockMeta = {};
+  let frameOK = true, inFrame = true, thOK = true, visOK = true;
   const setPrompt = (a, b, c, d, e) => ev(`(function(){
     var t=document.getElementById('rvo-title'),s=document.getElementById('rvo-sub'),st=document.getElementById('rvo-status');
     var h=document.getElementById('rvo-hint'),ds=document.getElementById('rvo-dist');
@@ -205,42 +209,18 @@ const REQUIRED = {
     if(h&&${JSON.stringify(d||'')})h.textContent=${JSON.stringify(d||'')};
     if(ds&&${JSON.stringify(e||'')})ds.textContent=${JSON.stringify(e||'')};
     return true;})()`);
+  if (!process.env.REUSE_LIVE) {
 
   // ── 2) 切到 game 屏 + 手动初始化 3D 角色（不启动关卡时间线）──────────
   await ev('MF.App.showGame(MF.Levels.all[0].id)');
   await sleep(900);
 
-  // ★ SHOW_MODEL：showGame 后 canvas 已有尺寸，此时初始化 GLB + 起骨架驱动循环。
-  //   作用：复测画面能看到角色跟随真人；判定走 landmarkScreen 3D 投影（等同真实游戏）。
-  const modelInit = await ev(`(function(){
-    if(!window.__rpModel) return 'OFF';
-    try{
-      var canvas=document.getElementById('three-canvas');
-      if(!canvas) return 'NO_CANVAS';
-      MF.App._initAvatar3D();
-      if(window.__rpModelLoop) cancelAnimationFrame(window.__rpModelLoop);
-      (function loop(){
-        var p=MF.App&&MF.App.pose, lm=p&&p.lastLandmarks, g=MF.GLBAvatar;
-        if(lm && g && g.isReady && g.isReady()) { try{ g.updateFromPose(lm); }catch(e){} }
-        window.__rpModelLoop=requestAnimationFrame(loop);
-      })();
-      return 'STARTED';
-    }catch(e){ return 'ERR:'+(e.message||e); }
-  })()`);
-  console.log('MODEL_INIT=' + modelInit);
-
-  // 等模型加载 ready（最多 6 秒，失败不阻断复测）
-  let modelReady = false;
-  for (let i = 0; i < 12; i++) {
-    modelReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady()&&g._visible)})()") === true;
-    if (modelReady) break;
-    await sleep(500);
-  }
-  console.log('MODEL_READY=' + modelReady);
-
+  // ★ 真机踩坑（2026-12-22）：不能在 pose.start() 之前调 _initAvatar3D()——
+  //   GLB/WebGL 初始化会与 MediaPipe WASM 抢占资源，导致姿态链路迟迟不启动。
+  //   改为先点 mc-start-btn 完成校准（产品代码会在 _startLevel 自动初始化 3D 角色），
+  //   校准成功后再等模型 ready 并立即冻结时间线（state='idle'），避免关卡结束回收链路。
   await ev("(function(){var b=document.getElementById('mc-start-btn');if(b)b.click();return true;})()");
 
-  let st = null;
   for (let i = 0; i < 90; i++) {
     st = await ev(`(function(){var p=MF.App.pose||{},d=p.detector||{};
       return JSON.stringify({running:p.running,lm:(p.lastLandmarks||[]).length,
@@ -256,6 +236,31 @@ const REQUIRED = {
     console.log('ABORT: 基线未校准'); await cleanup(); ws.close(); process.exit(2);
   }
 
+  // 校准完成（产品 _startLevel 已自动初始化 3D 角色）：等模型 ready，再冻结时间线
+  let modelReady = false;
+  for (let i = 0; i < 24; i++) {
+    modelReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady()&&g._visible)})()") === true;
+    if (modelReady) break;
+    if (i === 12 && process.env.SHOW_MODEL !== '0') {
+      await ev(`(function(){
+        if(!window.__rpModel) return 'OFF';
+        try{
+          MF.App._initAvatar3D();
+          if(window.__rpModelLoop) cancelAnimationFrame(window.__rpModelLoop);
+          (function loop(){
+            var p=MF.App&&MF.App.pose, lm=p&&p.lastLandmarks, g=MF.GLBAvatar;
+            if(lm && g && g.isReady && g.isReady()) { try{ g.updateFromPose(lm); }catch(e){} }
+            window.__rpModelLoop=requestAnimationFrame(loop);
+          })();
+          return 'STARTED';
+        }catch(e){ return 'ERR:'+(e.message||e); }
+      })()`);
+    }
+    await sleep(500);
+  }
+  console.log('MODEL_READY=' + modelReady);
+  await ev("(function(){if(MF.App.game)MF.App.game.state='idle';return true;})()");
+
   // ── 3) 全身入镜硬校验（沿用 v5 判据） ────────────────────────────────
   const frameRaw = await ev(`(function(){
     var p=MF.App.pose||{},d=p.detector||{},lm=p.lastLandmarks||[];
@@ -268,7 +273,6 @@ const REQUIRED = {
       lhip:vis(23),rhip:vis(24),lknee:vis(25),rknee:vis(26),lank:vis(27),rank:vis(28),
       ankleY:[y(27),y(28)],th:th?+th.toFixed(4):null
     });})()`);
-  let frame;
   try { frame = JSON.parse(frameRaw || '{}'); } catch { frame = {}; }
   const legVis = [frame.lhip, frame.rhip, frame.lknee, frame.rknee, frame.lank, frame.rank];
   const visMin = legVis.filter((v) => v != null).length ? Math.min(...legVis.filter((v) => v != null)) : 0;
@@ -276,7 +280,7 @@ const REQUIRED = {
   const inFrame = ankleMaxY <= 0.98;
   const thOK = frame.th != null && frame.th >= 0.10 && frame.th <= 0.45;
   const visOK = visMin >= 0.25;
-  const frameOK = inFrame && thOK && visOK;
+  frameOK = inFrame && thOK && visOK;
   const reasons = [];
   if (!inFrame) reasons.push('踝关键点 y=' + ankleMaxY + '（需 ≤0.98，请后退 0.3~0.5m）');
   if (!thOK) reasons.push('躯干高=' + frame.th + '（需 0.10~0.45）');
@@ -296,8 +300,35 @@ const REQUIRED = {
     var ok=rp.lockLayout(p.lastLandmarks);
     return JSON.stringify({locked:ok,layout:!!rp._layout,scale:+(rp._scale||1).toFixed(3)});})()`);
   console.log('LOCK_LAYOUT=' + lockRaw);
-  let lockMeta = {};
   try { lockMeta = JSON.parse(lockRaw || '{}'); } catch { lockMeta = {}; }
+  } else {
+    // REUSE_LIVE：复用已就绪的真人链路（校准+模型已就绪），避免重复开摄像头抢占 WebGL
+    const liveRaw = await ev(`(function(){
+      var p=MF.App.pose||{},d=p.detector||{},lm=p.lastLandmarks||[],rp=MF.RewardPoints;
+      function vis(i){return lm[i]?+((lm[i].visibility==null?1:lm[i].visibility)).toFixed(2):null;}
+      function y(i){return lm[i]?+lm[i].y.toFixed(3):null;}
+      var b=d.baseline||{};
+      return JSON.stringify({
+        frame:{lhip:vis(23),rhip:vis(24),lknee:vis(25),rknee:vis(26),lank:vis(27),rank:vis(28),
+          ankleY:[y(27),y(28)],th:b.torsoHeight?+b.torsoHeight.toFixed(4):null},
+        lockMeta:{locked:!!(rp&&rp._layout),layout:!!(rp&&rp._layout),scale:+(rp&&rp._scale||1).toFixed(3)},
+        running:!!p.running,lm:lm.length,
+        ready:!!(MF.GLBAvatar&&MF.GLBAvatar.isReady&&MF.GLBAvatar.isReady()&&MF.GLBAvatar._visible)
+      });})()`);
+    let live;
+    try { live = JSON.parse(liveRaw || '{}'); } catch { live = {}; }
+    frame = live.frame || {}; lockMeta = live.lockMeta || {};
+    const ankleMaxY = Math.max(...(frame.ankleY || [0]).map((v) => (v == null ? 0 : v)));
+    const legVals = [frame.lhip, frame.rhip, frame.lknee, frame.rknee, frame.lank, frame.rank].filter((v) => v != null);
+    inFrame = ankleMaxY <= 0.98;
+    thOK = frame.th != null && frame.th >= 0.10 && frame.th <= 0.45;
+    visOK = legVals.length > 0 && Math.min(...legVals) >= 0.25;
+    frameOK = inFrame && thOK && visOK;
+    console.log('REUSE_LIVE=' + JSON.stringify({ running: live.running, lm: live.lm, ready: live.ready, th: frame.th, scale: lockMeta.scale, frameOK }));
+    if (!live.running || !live.lm || !live.ready) {
+      console.log('ABORT: 复用链路未就绪'); await cleanup(); ws.close(); process.exit(2);
+    }
+  }
 
   await ev("(function(){MF.App.game.state='idle';return true;})()");
 
@@ -314,6 +345,7 @@ const REQUIRED = {
       bothraise: [], armstretch: [],
     }[ac.key] || [];
     const begin = await ev(`(function(){var rp=MF.RewardPoints;
+      if(MF.App.game) MF.App.game.state='idle';
       rp.beginPhase(${JSON.stringify(ac.key)}, ${windowSec});
       window.__rpIds=${JSON.stringify(ids)};
       window.__rpOtherIds=${JSON.stringify(OTHER_IDS)};
@@ -333,8 +365,8 @@ const REQUIRED = {
       var PTS=${POINTS_JSON}, out={};
       window.__rpIds.forEach(function(id){
         var p=PTS.filter(function(x){return x.id===id;})[0];
-        var pos=rp._pointPos(p,lm), j=rp._joint(p.joint,lm);
-        if(pos&&j) out[id]=+Math.hypot((j.x-pos.x)/p.rx,(j.y-pos.y)/p.ry).toFixed(3);
+        var pos=rp._pointPos(p,lm), j=rp._midJoint(lm,p.joint,p);
+        if(pos&&j){ var s=pos.s||1; out[id]=+Math.hypot((j.x-pos.x)/(p.rx*s),(j.y-pos.y)/(p.ry*s)).toFixed(3); }
       });
       return JSON.stringify(out);})()`);
     let idleDist = {};
@@ -362,9 +394,10 @@ const REQUIRED = {
           var PTS=${POINTS_JSON};
           window.__rpIds.concat(window.__rpOtherIds||[]).forEach(function(id){
             var pt=PTS.filter(function(x){return x.id===id;})[0];
-            var pos=rp._pointPos(pt,lm), j=rp._joint(pt.joint,lm);
+            var pos=rp._pointPos(pt,lm), j=rp._midJoint(lm,pt.joint,pt);
             if(pos&&j){
-              out.dist[id]=+Math.hypot((j.x-pos.x)/pt.rx,(j.y-pos.y)/pt.ry).toFixed(3);
+              var ps=pos.s||1;
+              out.dist[id]=+Math.hypot((j.x-pos.x)/(pt.rx*ps),(j.y-pos.y)/(pt.ry*ps)).toFixed(3);
               // ★ 捕获坐标：记录最近帧的 joint/pos（归一化坐标），用于离线精确反推点位。
               //   ps = 点位实际缩放系数（=pos.s），rx/ry 用产品口径（pt.rx*ps）。
               var ps=pos.s||1;
@@ -470,12 +503,12 @@ const REQUIRED = {
       return k.replace('both', '').replace('Upper', 'U').replace('Side', 'S')
         .replace('Foot', 'F').replace('Center', 'C') + ':' + (v == null ? '-' : v);
     }).join(' ');
-    return `<div style="font-size:15px;color:${color};margin-top:3px;">${r.pass ? 'PASS' : 'FAIL'} ${r.action.padEnd(11)} 命中${r.hits}/${r.expected || 0} 距离[${md}]</div>`;
+    return `<div style="font-size:11px;color:${color};margin-top:1px;">${r.pass ? 'PASS' : 'FAIL'} ${r.action.padEnd(11)} 命中${r.hits}/${r.expected || 0} 距离[${md}]</div>`;
   }).join('');
-  const keepHtml = '<div style="font-size:22px;font-weight:bold;color:#22d3ee;">八动作奖励点测试 · 结果汇总</div>'
-    + `<div style="font-size:15px;color:#FFD700;margin:6px 0;">通过 ${summary.passCount}/${summary.total} ｜ 躯干高 ${frame && frame.th} ｜ scale ${results[0] && results[0].scale}</div>`
+  const keepHtml = '<div style="font-size:14px;font-weight:bold;color:#22d3ee;">奖励点测试结果</div>'
+    + `<div style="font-size:11px;color:#FFD700;">通过 ${summary.passCount}/${summary.total} ｜ 躯干高 ${frame && frame.th} ｜ scale ${results[0] && results[0].scale}</div>`
     + rowsHtml
-    + '<div style="font-size:13px;color:#9FE8FF;margin-top:10px;">提示信息已保留，可当场核对；完成后由调试端复位页面</div>';
+    + '<div style="font-size:10px;color:#9FE8FF;">完成后由调试端复位页面</div>';
   await cleanup(keepHtml);
 
   const outFile = path.join(__dirname, 'verify-point-rewards-retry.json');

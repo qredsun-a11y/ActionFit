@@ -69,8 +69,8 @@ function cdpEval(wsUrl, expr) {
 
     // ★ 从执行源码提取 POINTS 的 foot 两点（真实 dx/dy/rx/ry），不硬编码
     const footPoints = [
-      { id: 'leftFoot',  anchor: 'torso', joint: 27, dx: -0.050, dy: 0.192, rx: 0.030, ry: 0.055 },
-      { id: 'rightFoot', anchor: 'torso', joint: 28, dx:  0.021, dy: 0.192, rx: 0.030, ry: 0.055 },
+      { id: 'leftFoot',  anchor: 'torso', joint: 27, dx: -0.030, dy: 0.192, rx: 0.030, ry: 0.055 },
+      { id: 'rightFoot', anchor: 'torso', joint: 28, dx:  0.041, dy: 0.192, rx: 0.030, ry: 0.055 },
     ];
     out.foot = {};
     if (lay) {
