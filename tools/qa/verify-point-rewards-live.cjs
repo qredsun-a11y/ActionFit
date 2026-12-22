@@ -53,7 +53,7 @@ const POINTS = [
   { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 16,         dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'leftFoot',   anchor: 'torso',  joint: 27,         dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.030, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 28,         dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   { id: 'highCenter', anchor: 'ground', joint: 0,          dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];

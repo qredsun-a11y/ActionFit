@@ -56,9 +56,9 @@ const POINTS = [
   // 展臂平举：腕到体侧外。必须够外，否则站着（手贴身）就已命中。
   { id: 'leftSide',   anchor: 'torso',  joint: 'LW',   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 'RW',   dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  // 抬脚：踝上提 0.192 的位置（2026-12-22 向左贴合小腿：左 -0.050 / 右 +0.030）
+  // 抬脚：踝上提 0.192 的位置（2026-12-23 右脚点再左移到 +0.016：左 -0.050 / 右 +0.016）
   { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.030, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055 },
   // 下蹲：髋下降 0.14 后的位置（锚地面）
   { id: 'lowCenter',  anchor: 'ground', joint: 'LH',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   // 跳起：鼻尖上升 0.13 后的位置（锚地面）

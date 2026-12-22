@@ -1,10 +1,13 @@
 /**
- * shot-foot-points.cjs —— 踏步/跑奖励点（左移后）画面截图（L3 headless，零真人）
+ * shot-foot-points.cjs —— 踏步/跑奖励点（右脚点左移后）画面截图（L3 headless，零真人）
  * ---------------------------------------------------------------------------
  * 用真机采集的站立 fixture 驱动产品代码 + GLB，把模型与奖励点画到同一帧，
- * 并叠加【调整前】的旧点位置（灰色虚线）便于前后对比。
+ * 并叠加【调整前】的旧点位置（橙色虚线）便于前后对比。
  *
- * 输出：tools/qa/screen-captures/foot-points-shift-i.png
+ * 2026-12-23：右脚点 dx +0.030 → +0.016（让模型脚落点落进判定椭圆），
+ *   「调整前」参考值同步更新为上一版（左 -0.050 / 右 +0.030）。
+ *
+ * 输出：tools/qa/screen-captures/foot-points-align-a.png
  * 用法：node tools/qa/shot-foot-points.cjs
  */
 'use strict';
@@ -15,11 +18,13 @@ const path = require('path');
 const PAGE_URL = process.env.PAGE_URL || boot.DEFAULT_PAGE;
 const sleep = boot.sleep;
 const FIXDIR = path.join(__dirname, 'fixtures');
-const OUT = path.join(__dirname, 'screen-captures', 'foot-points-shift-i.png');
+const OUT = path.join(__dirname, 'screen-captures', 'foot-points-align-a.png');
 const VW = 540, VH = 1080;
 
-// 调整前（12-22 首次右移后）的脚点参数，仅用于对比标注
-const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
+// 调整前（12-22 左移贴小腿那一版）的脚点参数，仅用于对比标注
+const OLD = { leftFoot: -0.050, rightFoot: 0.030 };
+// 现行（12-23 右脚点再左移后）参数
+const NEW = { leftFoot: -0.050, rightFoot: 0.016 };
 
 (async () => {
   const base = await boot.ensure({ base: boot.DEFAULT_BASE, pageUrl: PAGE_URL });
@@ -47,7 +52,7 @@ const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
 
   const info = await ev(`(function(){
     var g = MF.GLBAvatar, rp = MF.RewardPoints, D = ${JSON.stringify(still)};
-    var OLD = ${JSON.stringify(OLD)};
+    var OLD = ${JSON.stringify(OLD)}, NEW = ${JSON.stringify(NEW)};
     // 让两个画布进入可见状态（产品里由 game.render / GLB 回调加 .active）
     var tc = document.getElementById('three-canvas');
     var rc = document.getElementById('reward-canvas');
@@ -97,7 +102,7 @@ const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
     ctx.setLineDash([]);
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(34,211,238,0.98)';
-    ctx.fillText('调整后（左移）', 12, 30);
+    ctx.fillText('调整后（右脚点左移 +0.016）', 12, 30);
     ctx.strokeStyle = 'rgba(251,191,36,0.95)';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 5]);
@@ -109,7 +114,7 @@ const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
     var out = { w: w, h: h, scale: rp._scale, rows: [] };
     ['leftFoot', 'rightFoot'].forEach(function(id){
       var p = { id: id, anchor: 'torso', joint: id === 'leftFoot' ? 27 : 28,
-                dx: id === 'leftFoot' ? -0.050 : 0.030, dy: 0.192, rx: 0.030, ry: 0.055 };
+                dx: id === 'leftFoot' ? NEW.leftFoot : NEW.rightFoot, dy: 0.192, rx: 0.030, ry: 0.055 };
       var pos = rp._pointPos(p, lm);
       var knee = g.landmarkScreen(id === 'leftFoot' ? 25 : 26);
       var ankle = g.landmarkScreen(id === 'leftFoot' ? 27 : 28);
@@ -148,7 +153,7 @@ const OLD = { leftFoot: -0.030, rightFoot: 0.041 };
   console.log('[shot]', OUT);
 
   // 局部放大：腿部区域（相对 reward-canvas 坐标 → 页面坐标）
-  const ZOOM = path.join(__dirname, 'screen-captures', 'foot-points-shift-i-zoom.png');
+  const ZOOM = path.join(__dirname, 'screen-captures', 'foot-points-align-a-zoom.png');
   const zoom = await send('Page.captureScreenshot', {
     format: 'png',
     clip: { x: 120, y: 520, width: 300, height: 260, scale: 2.4 }

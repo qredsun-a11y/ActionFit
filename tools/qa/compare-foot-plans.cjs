@@ -64,7 +64,7 @@ const PLANS = [
   { tag: 'P4', name: 'P3 + 双点独立计分（不做AND）', dual: true, scheme: {
       system: 'real', independent: true, points: [P('leftFoot', 'LA', -0.050, 0.192, 0.030, 0.055), P('rightFoot', 'RA', 0.021, 0.192, 0.030, 0.055)] } },
   { tag: 'P5', name: 'P3 + 放宽 AND 窗口到 1.2s + 右点回补 +0.009（现行）', dual: true, scheme: {
-      system: 'real', window: 1.2, points: [P('leftFoot', 'LA', -0.050, 0.192, 0.030, 0.055), P('rightFoot', 'RA', 0.030, 0.192, 0.030, 0.055)] } },
+      system: 'real', window: 1.2, points: [P('leftFoot', 'LA', -0.050, 0.192, 0.030, 0.055), P('rightFoot', 'RA', 0.016, 0.192, 0.030, 0.055)] } },
   { tag: 'P6', name: '公共脚区（单点·双踝中点·真人系）', dual: false, scheme: {
       system: 'real', points: [P('footZone', 'ankleMid', 0, 0.170, 0.075, 0.060)] } },
   { tag: 'P7', name: '公共脚区（单点·双踝中点·模型系）', dual: false, scheme: {

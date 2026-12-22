@@ -96,9 +96,18 @@
     //   两脚点间距 ~45px（模型投影 24px），站立不误触，抬脚扫过才能命中
     // ★ 2026-12-22 二次调整：按真机站立段与模型小腿中线的实测水平偏移（平均偏右 ~24px/5px），
     //   两点向左收（左脚 -0.030→-0.050，右脚 +0.041→+0.030），视觉贴合小腿正面。
-    //   verify-foot-plan.cjs --only=P5 十一档跨体型全过：走 14 / 跑 18、站立 0、串台 0%。
+    // ★ 2026-12-23 三次调整：右脚点再左移到 +0.016。
+    //   口径：把「模型脚落点」与「判定椭圆」放到同一归一化空间比较
+    //   （tools/qa/eval-foot-point-align.cjs，真机 8 组会话离线复算）：
+    //     模型脚落点相对椭圆中心的归一化距离 n = hypot(ndx, ndy)，≤1 表示在圈内。
+    //   旧值 dx=+0.030 时，右脚点在 walk/jump/leftraise/bothraise 4 个站位
+    //   ndx 达 -1.24（模型脚落在椭圆左侧外圈），玩家看到模型脚却不踩得到点。
+    //   受约束搜索（dxR-dxL ≥ 2*rx 保证两椭圆不重叠，且 P5 判定链十一档全过）：
+    //     dx=+0.016 → 8 站位 |ndx| ≤ 0.80（全部落进椭圆），走 12 / 跑 16、
+    //     站立误触 0、串台 0%、间距 50.7px。
+    //   verify-foot-plan.cjs --only=P5 十一档全过；verify-foot-point-geometry.cjs 全过。
     { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
-    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.030, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
+    { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
 
     // ── 下蹲类：髋下降 0.14 后的位置。锚「地面」→ 脚不动、髋下沉才够得到 ──
     // ★ ry 0.055→0.070（2026-12-21 二修）：真人下蹲实测产品口径 minDist=1.17 差一点够不到，

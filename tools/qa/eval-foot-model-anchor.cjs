@@ -30,7 +30,7 @@ const CUR = {
   cooldown: 0.90,
   points: [
     { id: 'leftFoot',  anchor: 'torso', joint: 'LA', dx: -0.050, dy: 0.192, rx: 0.030, ry: 0.055 },
-    { id: 'rightFoot', anchor: 'torso', joint: 'RA', dx:  0.030, dy: 0.192, rx: 0.030, ry: 0.055 },
+    { id: 'rightFoot', anchor: 'torso', joint: 'RA', dx:  0.016, dy: 0.192, rx: 0.030, ry: 0.055 },
   ],
 };
 

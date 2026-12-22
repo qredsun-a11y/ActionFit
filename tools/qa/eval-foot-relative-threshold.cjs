@@ -69,7 +69,7 @@ function q1() {
     const lay = core.lockLayout(cls, fx, 'real');
     const anchors = standingAnchors(cls);
     const pL = { id: 'leftFoot', anchor: 'torso', dx: -0.050, dy: 0.192, rx: 0.030, ry: 0.055 };
-    const pR = { id: 'rightFoot', anchor: 'torso', dx: 0.030, dy: 0.192, rx: 0.030, ry: 0.055 };
+    const pR = { id: 'rightFoot', anchor: 'torso', dx: 0.016, dy: 0.192, rx: 0.030, ry: 0.055 };
     const posL = core.pointPos(pL, lay), posR = core.pointPos(pR, lay);
     const py = (posL.y + posR.y) / 2;
     // 模型投影（stage 坐标，fixture 采集时同步抓的）
@@ -236,7 +236,7 @@ function q4(okList) {
     const lay = core.lockLayout(cls, fx, 'real');
     const anchors = standingAnchors(cls);
     const pL = { id: 'leftFoot', anchor: 'torso', dx: -0.050, dy: 0.192, rx: 0.030, ry: 0.055 };
-    const pR = { id: 'rightFoot', anchor: 'torso', dx: 0.030, dy: 0.192, rx: 0.030, ry: 0.055 };
+    const pR = { id: 'rightFoot', anchor: 'torso', dx: 0.016, dy: 0.192, rx: 0.030, ry: 0.055 };
     const posL = core.pointPos(pL, lay), posR = core.pointPos(pR, lay);
     let worst = 0;
     for (const f of cls.still) {

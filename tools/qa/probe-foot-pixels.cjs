@@ -10,7 +10,7 @@ function ev(u, e) { return new Promise((r, j) => { const w = new WebSocket(u, { 
       var RP=window.MF.RewardPoints, lay=RP._layout;
       var rc=document.getElementById('reward-canvas'), w=rc.width, h=rc.height;
       var pts=[{id:'leftFoot',anchor:'torso',joint:27,dx:-0.050,dy:0.192,rx:0.030,ry:0.055},
-               {id:'rightFoot',anchor:'torso',joint:28,dx:0.030,dy:0.192,rx:0.030,ry:0.055}];
+               {id:'rightFoot',anchor:'torso',joint:28,dx:0.016,dy:0.192,rx:0.030,ry:0.055}];
       var out={w:w,h:h,scale:lay.scale,torso:lay.torsoBase,foot:{}};
       pts.forEach(function(p){
         var s=RP._pointScale(p, lay.torsoBase, lay.scale);
