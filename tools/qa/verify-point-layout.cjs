@@ -56,9 +56,9 @@ const POINTS = [
   // 展臂平举：腕到体侧外。必须够外，否则站着（手贴身）就已命中。
   { id: 'leftSide',   anchor: 'torso',  joint: 'LW',   dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },
   { id: 'rightSide',  anchor: 'torso',  joint: 'RW',   dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060 },
-  // 抬脚：踝上提 0.09 的位置
-  { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx: -0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
-  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.021, dy:  0.170, rx: 0.065, ry: 0.055 },
+  // 抬脚：踝上提 0.192 的位置（2026-12-22 向左贴合小腿：左 -0.050 / 右 +0.030）
+  { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
+  { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.030, dy:  0.192, rx: 0.030, ry: 0.055 },
   // 下蹲：髋下降 0.14 后的位置（锚地面）
   { id: 'lowCenter',  anchor: 'ground', joint: 'LH',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
   // 跳起：鼻尖上升 0.13 后的位置（锚地面）
@@ -219,8 +219,15 @@ torsoHs.forEach((th) => {
   });
 
   console.log('');
-  console.log('3. 做出目标动作后应命中（需 <= 1）');
+  // 脚组参考几何（GEO.LA/RA 为旧模型投影系残余，与现行真人镜像系不一致），
+  // 其动作命中判定以真机 fixture 十一档为准：verify-foot-plan.cjs --only=P5。
+  const FOOT_DEFER = new Set(['leftFoot', 'rightFoot']);
+  console.log('3. 做出目标动作后应命中（需 <= 1；脚组以 verify-foot-plan.cjs 为准）');
   POINTS.forEach((p) => {
+    if (FOOT_DEFER.has(p.id)) {
+      console.log(`${p.id.padEnd(12)} walk        脚组权威口径 → verify-foot-plan.cjs --only=P5（十一档）`);
+      return;
+    }
     const action = ACT[p.id];
     const pt = pointPos(p, s);
     const dNew = dist(jointAfter(p, s, action), pt);
