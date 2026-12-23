@@ -20,6 +20,10 @@
       id: 'hainan', name: '海南椰林', fullName: '海南椰林·仲夏', emoji: '🌴',
       difficulty: 'easy', season: 'summer', seasonLabel: '仲夏',
       bgColor: '#0d9488', geoCoord: [110.3, 20.0], unlockPrev: null,
+      // ★ 2026-12-23 关卡位图背景（方案 B）：地区地标插画，img 为素材路径，
+      //   horizon=图内地平线位置（0.62），运行时锚定到舞台 64% 高度 → 跨机型一致；
+      //   sky/ground 为图外补齐色（设备比例极端时铺缝用）。母版见 tools/qa/backdrop-art.js。
+      scene: { img: 'assets/backgrounds/hainan.webp', sky: '#d8f0ea', ground: '#efdcae', horizon: 0.62 },
       geoBlurb: '海南是中国唯一的热带海岛省份，椰林沙滩、碧海蓝天。全年暖热，属热带季风气候，是避寒度假胜地。',
       sequence: [
         { action: ACTION.ARMSTRETCH, duration: 16 },
@@ -32,6 +36,7 @@
       id: 'donghai', name: '东海沿岸', fullName: '东海沿岸·春晓', emoji: '🌊',
       difficulty: 'easy', season: 'spring', seasonLabel: '春晓',
       bgColor: '#0ea5e9', geoCoord: [121.4, 31.2], unlockPrev: 'hainan',
+      scene: { img: 'assets/backgrounds/donghai.webp', sky: '#fde3e9', ground: '#d9e0e8', horizon: 0.62 },
       geoBlurb: '东海沿岸有漫长的海岸线，渔船灯塔遍布。春季回暖、海风拂面，是观日出、赶海的绝佳时节。属亚热带海洋性气候。',
       sequence: [
         { action: ACTION.WALK,       duration: 14 },
@@ -45,6 +50,7 @@
       id: 'jiangnan', name: '江南水乡', fullName: '江南水乡·烟雨', emoji: '🏯',
       difficulty: 'normal', season: 'spring', seasonLabel: '烟雨',
       bgColor: '#14b8a6', geoCoord: [120.6, 31.3], unlockPrev: 'donghai',
+      scene: { img: 'assets/backgrounds/jiangnan.webp', sky: '#eaeeec', ground: '#bcc8c0', horizon: 0.62 },
       geoBlurb: '江南古镇河道纵横，小桥流水人家。春季梅雨季烟雨朦胧，气候温润，是最具诗意的季节。属亚热带季风气候，四季分明。',
       sequence: [
         { action: ACTION.RUN,        duration: 8 },
@@ -62,6 +68,7 @@
       id: 'guilin', name: '桂林山水', fullName: '桂林山水·清秋', emoji: '🏞️',
       difficulty: 'normal', season: 'autumn', seasonLabel: '清秋',
       bgColor: '#10b981', geoCoord: [110.3, 25.3], unlockPrev: 'jiangnan',
+      scene: { img: 'assets/backgrounds/guilin.webp', sky: '#e6f1e9', ground: '#a9c5b3', horizon: 0.62 },
       geoBlurb: '桂林是中国喀斯特地貌的代表，漓江两岸峰林如画。秋季桂花飘香、水清如镜，属亚热带季风气候，温润多雾。',
       sequence: [
         { action: ACTION.WALK,       duration: 8 },
@@ -79,6 +86,7 @@
       id: 'huabei', name: '华北平原', fullName: '华北平原·秋收', emoji: '🌾',
       difficulty: 'hard', season: 'autumn', seasonLabel: '秋收',
       bgColor: '#ca8a04', geoCoord: [116.4, 39.9], unlockPrev: 'guilin',
+      scene: { img: 'assets/backgrounds/huabei.webp', sky: '#fdf1d8', ground: '#e0c47e', horizon: 0.62 },
       geoBlurb: '华北平原是中国最大的平原，广阔农田四季分明。秋季秋高气爽、麦浪金黄，属温带季风气候，四季温差大。',
       sequence: [
         { action: ACTION.RUN, duration: 5 }, { action: ACTION.JUMP, duration: 5 },
@@ -96,6 +104,7 @@
       id: 'xibei', name: '西北沙漠', fullName: '西北沙漠·炎夏', emoji: '🏜️',
       difficulty: 'hard', season: 'summer', seasonLabel: '炎夏',
       bgColor: '#ea580c', geoCoord: [106.7, 36.0], unlockPrev: 'huabei',
+      scene: { img: 'assets/backgrounds/xibei.webp', sky: '#fcead4', ground: '#e6c08c', horizon: 0.62 },
       geoBlurb: '西北地区戈壁沙丘连绵、绿洲点缀。夏季酷热干燥，属温带大陆性气候，是中国最干旱的区域。胡杨、骆驼刺在此顽强生长。',
       sequence: [
         { action: ACTION.SQUAT, duration: 5 }, { action: ACTION.RUN, duration: 5 },

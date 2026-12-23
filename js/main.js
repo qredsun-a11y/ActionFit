@@ -768,6 +768,9 @@
       const wrap = document.querySelector('.game-wrap');
       wrap.setAttribute('data-level-bg', lv.bgColor);
 
+      // 预载关卡位图背景（2026-12-23）：避免首帧闪一下程序化回退背景
+      if (MF.Scenes && MF.Scenes.preloadLevel) MF.Scenes.preloadLevel(lv);
+
       // 先切到 game screen（让布局完成）
       this.switchScreen('game');
 

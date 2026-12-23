@@ -50,7 +50,7 @@ const WebSocket = require('ws');
           ['leftFoot dx=-0.050', /id:\s*'leftFoot'[^}]*dx:\s*-0\.050/.test(src)],
           ['rightFoot dx=+0.016', /id:\s*'rightFoot'[^}]*dx:\s*0\.016/.test(src)],
           ['bothUpper window=0.50', /bothUpper:[^}]*window:\s*0\.50/.test(src)],
-          ['版本戳 20261223a', /20261223a/.test(s.url)],
+          ['版本戳 20261223b', /20261223b/.test(s.url)],
         ]
       : [
           ['BONE_OF 15->RightHand', /15:\s*'mixamorigRightHand'/.test(src)],
@@ -58,7 +58,7 @@ const WebSocket = require('ws');
           ['ARM_LM_SMOOTH=0.20', /ARM_LM_SMOOTH:\s*0\.20/.test(src)],
           ['ARM_DIR_DEADZONE_DEG=3.5', /ARM_DIR_DEADZONE_DEG:\s*3\.5/.test(src)],
           ['ARM_BONE_SMOOTH=0.22', /ARM_BONE_SMOOTH:\s*0\.22/.test(src)],
-          ['版本戳 20261223a', /20261223a/.test(s.url)],
+          ['版本戳 20261223b', /20261223b/.test(s.url)],
         ];
     checks.forEach(([label, ok]) => {
       if (!ok) allOk = false;

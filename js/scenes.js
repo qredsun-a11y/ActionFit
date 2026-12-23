@@ -29,6 +29,133 @@
     return PALETTES[levelId] || PALETTES.hainan;
   }
 
+  // ==========================================================
+  // 1b. 关卡位图背景（2026-12-23，方案 B：地区地标插画）
+  // ---------------------------------------------------------
+  // 每关一张预渲染插画（assets/backgrounds/<id>.webp，母版 tools/qa/backdrop-art.js），
+  // 内容 = 天空 + 云 + 远山 + 【该地区地标建筑】+ 地面。
+  // 相比原先「所有关卡共用一套卡通都市天际线」，位图背景做到了：
+  //   ① 地标与地区一一对应（椰林/灯塔/江南塔/峰林/粮仓/莫高窟…）；
+  //   ② 画面里没有与主题冲突的现代楼群与高频霓虹窗光；
+  //   ③ 素材体积小（6 张合计约 86 KB WebP），首屏无压力。
+  //
+  // ★ 跨机型一致的关键：**地平线锚定**。
+  //   位图按 cover 铺开后，把「图内地平线（level.scene.horizon）」对齐到
+  //   「舞台 64% 高度」——3D 角色脚底固定在舞台 72.5% 附近，
+  //   于是无论设备比例如何，地平线始终落在角色脚下同一相对位置。
+  //   图外露出的缝隙用 level.scene.sky / ground 补齐（与图边缘同色，无缝）。
+  //
+  // ★ 位图未加载完成时回退到原来的程序化场景（_drawProcedural），
+  //   不会出现黑屏或空白舞台。
+  const BACKDROP_CACHE = {};      // levelId → HTMLImageElement
+
+  function _backdropImg(level) {
+    if (!level || !level.scene || !level.scene.img) return null;
+    let img = BACKDROP_CACHE[level.id];
+    if (img) return img;
+    img = new Image();
+    img.decoding = 'async';
+    img.src = level.scene.img;
+    BACKDROP_CACHE[level.id] = img;
+    return img;
+  }
+
+  /**
+   * 预载关卡位图背景（2026-12-23）
+   * 进入关卡时提前把位图拉进缓存，避免第一帧闪一下「程序化回退背景」。
+   * 素材总计仅约 86 KB（6 张 WebP），预载成本可忽略。
+   */
+  function preloadLevel(level) {
+    const img = _backdropImg(level);
+    if (img && img.complete) return true;
+    return false;
+  }
+
+  /** 画位图背景层；返回 true 表示已绘制（否则调用方回退程序化场景） */
+  function _drawBackdrop(ctx, w, h, level, scrollX) {
+    const sc = level && level.scene;
+    if (!sc || !sc.img) return false;
+    const img = _backdropImg(level);
+    if (!img || !img.complete || !img.naturalWidth) return false;
+
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih);       // cover
+    const dw = iw * scale, dh = ih * scale;
+    const horizonPx = (sc.horizon === undefined ? 0.62 : sc.horizon) * dh;
+
+    // 水平：cover 后剩余的空间做极慢的左右微摆（不换图、不跳变）
+    const slack = Math.max(0, dw - w);
+    const sway = Math.sin((scrollX || 0) * 0.0008) * Math.min(slack, w * 0.08) * 0.5;
+    const dx = (w - dw) / 2 + sway;
+    // 垂直：把图内地平线锚到舞台 64%
+    const dy = h * 0.64 - horizonPx;
+
+    // 图外缝隙补齐（颜色取自位图边缘，视觉无缝）
+    if (dy > 0) { ctx.fillStyle = sc.sky || '#dff0ee'; ctx.fillRect(0, 0, w, dy + 1); }
+    if (dy + dh < h) { ctx.fillStyle = sc.ground || '#c9c2ae'; ctx.fillRect(0, dy + dh - 1, w, h - dy - dh + 1); }
+
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return true;
+  }
+
+  /**
+   * 战斗区柔化（2026-12-23）
+   * ---------------------------------------------------------------
+   * 位图背景整体偏亮，3D 角色（深蓝机甲）与奖励点会糊在背景里。
+   * 这里分两层处理：
+   *   ① 舞台地面：地平线以下压成【暗色舞台地面】（保留一点地区色相）——
+   *      这不是装饰，是**可见性刚需**：奖励点主色是亮青（相对亮度 0.535），
+   *      只有背景亮度降到 ≤0.145，对比度才能到 3:1。
+   *      旧程序化背景的地面就是深藏青，脚下点对比度 4.44；位图地面偏亮时
+   *      同样的点只有 1.5~1.9 —— 所以这里把地面压回同等亮度。
+   *   ② 整体柔化：地平线以下纵向压暗 + 脚下局部压暗 + 四角暗角，
+   *      让角色轮廓与地面层次读得出来。幅度刻意控制，避免变成"舞台聚光灯"。
+   * 只影响绘制，不参与任何判定。
+   */
+  function _battleScrim(ctx, w, h, level) {
+    const horizonY = h * 0.64;                 // 与位图的地平线锚定一致
+    const sc = (level && level.scene) || null;
+
+    // ① 舞台地面：地平线以下迅速压暗（过渡带只有 4% 屏高，脚下点才够得到 3:1）
+    const g = ctx.createLinearGradient(0, horizonY, 0, h);
+    g.addColorStop(0, 'rgba(7,10,18,0.30)');
+    g.addColorStop(0.045, 'rgba(7,10,18,0.88)');
+    g.addColorStop(0.35, 'rgba(7,10,18,0.92)');
+    g.addColorStop(1, 'rgba(5,7,13,0.95)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    // 地面与天空交界处补一条地区色（保留"站在哪种地面上"的提示）
+    if (sc && sc.ground) {
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = sc.ground;
+      ctx.fillRect(0, horizonY, w, Math.max(2, h * 0.008));
+      ctx.globalAlpha = 0.10;
+      ctx.fillRect(0, horizonY + h * 0.008, w, h * 0.05);
+      ctx.restore();
+    }
+
+    // ② 整体柔化
+    const gy = h * 0.62;
+    const g2 = ctx.createLinearGradient(0, gy - h * 0.06, 0, h);
+    g2.addColorStop(0, 'rgba(9,13,20,0)');
+    g2.addColorStop(0.35, 'rgba(9,13,20,0.10)');
+    g2.addColorStop(1, 'rgba(9,13,20,0.24)');
+    ctx.fillStyle = g2; ctx.fillRect(0, gy - h * 0.06, w, h - gy + h * 0.06);
+
+    const cx = w * 0.5, cy = h * 0.74;
+    const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.42);
+    rg.addColorStop(0, 'rgba(9,13,20,0.16)');
+    rg.addColorStop(1, 'rgba(9,13,20,0)');
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, w, h);
+
+    const v = ctx.createRadialGradient(w / 2, h * 0.46, Math.min(w, h) * 0.34, w / 2, h * 0.46, Math.max(w, h) * 0.82);
+    v.addColorStop(0, 'rgba(6,8,14,0)');
+    v.addColorStop(1, 'rgba(6,8,14,0.30)');
+    ctx.fillStyle = v; ctx.fillRect(0, 0, w, h);
+  }
+
   /** 画完整横版场景（背景随玩家运动变换）
    *  opt: { scrollX, time, action, combo, inAir, progress, intensity }
    *  变换维度：视差速度 / 地平线高度 / 暖色调偏移 / 风线 / 举臂光效
@@ -58,42 +185,50 @@
 
     ctx.save();
 
-    // 1. 天空渐变（随关卡进度加深 + 连击暖色偏移）
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, _tint(pal.top, heat, progress));
-    sky.addColorStop(0.55, _tint(pal.mid, heat, progress));
-    sky.addColorStop(1, _tint(pal.bottom, heat * 0.5, progress));
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+    // 1~4. 背景层（2026-12-23）：优先用关卡位图背景（地区地标插画），
+    //      位图未加载完成时回退到原来的程序化场景（天空/远山/都市天际线/云）。
+    const usedBackdrop = _drawBackdrop(ctx, w, h, level, opt.scrollX || 0);
+    if (usedBackdrop) {
+      // 位图背景自带天空/云/远山/地标/地面，这里只补战斗区柔化
+      _battleScrim(ctx, w, h, level);
+    } else {
+      // 1. 天空渐变（随关卡进度加深 + 连击暖色偏移）
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, _tint(pal.top, heat, progress));
+      sky.addColorStop(0.55, _tint(pal.mid, heat, progress));
+      sky.addColorStop(1, _tint(pal.bottom, heat * 0.5, progress));
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
 
-    // 连击时边缘暖辉光
-    if (heat > 0.02) {
-      const glow = ctx.createRadialGradient(w/2, h*0.6, h*0.2, w/2, h*0.6, h*0.9);
-      glow.addColorStop(0, 'rgba(251,146,60,0)');
-      glow.addColorStop(1, `rgba(251,146,60,${heat})`);
-      ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
-    }
+      // 连击时边缘暖辉光
+      if (heat > 0.02) {
+        const glow = ctx.createRadialGradient(w/2, h*0.6, h*0.2, w/2, h*0.6, h*0.9);
+        glow.addColorStop(0, 'rgba(251,146,60,0)');
+        glow.addColorStop(1, `rgba(251,146,60,${heat})`);
+        ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
+      }
 
-    // 2. 太阳/月亮（跳跃时上移）
-    _sun(ctx, w * 0.78, h * 0.22 + horizonShift * 0.3, 55 + (isRaise ? 8 : 0), pal.sun);
+      // 2. 太阳/月亮（跳跃时上移）
+      _sun(ctx, w * 0.78, h * 0.22 + horizonShift * 0.3, 55 + (isRaise ? 8 : 0), pal.sun);
 
-    // 3. 远山（3 层视差，随速度倍率移动）
-    ctx.save();
-    ctx.translate(0, horizonShift);
-    _mountains(ctx, w, h, pal.mountain);
-    ctx.restore();
+      // 3. 远山（3 层视差，随速度倍率移动）
+      ctx.save();
+      ctx.translate(0, horizonShift);
+      _mountains(ctx, w, h, pal.mountain);
+      ctx.restore();
 
-    // 3.5 卡通都市天际线（中景剪影，随关卡主题变化；保留神州地理主题，不照搬任何 IP 地标）
-    ctx.save();
-    ctx.translate(0, horizonShift);
-    _citySkyline(ctx, w, h, level, (opt.scrollX || 0) * 0.16 * speedMul, t, combo);
-    ctx.restore();
+      // 3.5 卡通都市天际线（中景剪影，随关卡主题变化；保留神州地理主题，不照搬任何 IP 地标）
+      ctx.save();
+      ctx.translate(0, horizonShift);
+      _citySkyline(ctx, w, h, level, (opt.scrollX || 0) * 0.16 * speedMul, t, combo);
+      ctx.restore();
 
-    // 4. 云朵（速度随运动强度变化）
-    const cloudOffset = (opt.scrollX || 0) * 0.1 * speedMul;
-    for (let i = 0; i < 5; i++) {
-      const cx = ((i * 280 - cloudOffset) % (w + 300) + w + 300) % (w + 300) - 150;
-      const cy = h * 0.1 + ((i * 37) % (h * 0.2)) + horizonShift * 0.5;
-      _cloud(ctx, cx, cy, 35 + (i % 3) * 10);
+      // 4. 云朵（速度随运动强度变化）
+      const cloudOffset = (opt.scrollX || 0) * 0.1 * speedMul;
+      for (let i = 0; i < 5; i++) {
+        const cx = ((i * 280 - cloudOffset) % (w + 300) + w + 300) % (w + 300) - 150;
+        const cy = h * 0.1 + ((i * 37) % (h * 0.2)) + horizonShift * 0.5;
+        _cloud(ctx, cx, cy, 35 + (i % 3) * 10);
+      }
     }
 
     // 5. 速度线（跑/跳时从远处射出，强化疾驰感）
@@ -112,8 +247,10 @@
       ctx.restore();
     }
 
-    // 8. 装饰（视差速度随运动）
-    _sideDecor(ctx, w, h, level, (opt.scrollX || 0) * speedMul);
+    // 8. 装饰（视差速度随运动）—— 位图背景自带地标装饰，避免重复叠加
+    if (!usedBackdrop) {
+      _sideDecor(ctx, w, h, level, (opt.scrollX || 0) * speedMul);
+    }
 
     // 9. 蹲下暗角（压迫感）
     if (isSquat) {
@@ -639,6 +776,6 @@
     };
   }
 
-  MF.Scenes = { drawScene, drawCharacter, drawPlayerShadow };
+  MF.Scenes = { drawScene, drawCharacter, drawPlayerShadow, preloadLevel };
 
 })(typeof window !== 'undefined' ? window : globalThis);

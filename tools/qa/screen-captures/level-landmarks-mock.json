@@ -1,0 +1,546 @@
+{
+  "mock": [
+    {
+      "id": "hainan",
+      "fullName": "海南椰林·仲夏",
+      "bgColor": "#0d9488",
+      "meanSat": 0.308,
+      "meanLum": 0.359,
+      "single": {
+        "p10": 1.07,
+        "median": 1.4,
+        "below3": 91.7
+      },
+      "dual": {
+        "p10": 3.52,
+        "median": 6.77,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.45,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "donghai",
+      "fullName": "东海沿岸·春晓",
+      "bgColor": "#0ea5e9",
+      "meanSat": 0.175,
+      "meanLum": 0.353,
+      "single": {
+        "p10": 1.08,
+        "median": 1.46,
+        "below3": 90.1
+      },
+      "dual": {
+        "p10": 3.53,
+        "median": 6.51,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.4,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "jiangnan",
+      "fullName": "江南水乡·烟雨",
+      "bgColor": "#14b8a6",
+      "meanSat": 0.063,
+      "meanLum": 0.375,
+      "single": {
+        "p10": 1.07,
+        "median": 1.39,
+        "below3": 85.4
+      },
+      "dual": {
+        "p10": 3.58,
+        "median": 6.81,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.62,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "guilin",
+      "fullName": "桂林山水·清秋",
+      "bgColor": "#10b981",
+      "meanSat": 0.15,
+      "meanLum": 0.389,
+      "single": {
+        "p10": 1.08,
+        "median": 1.43,
+        "below3": 85.2
+      },
+      "dual": {
+        "p10": 3.61,
+        "median": 6.61,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.66,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "huabei",
+      "fullName": "华北平原·秋收",
+      "bgColor": "#ca8a04",
+      "meanSat": 0.349,
+      "meanLum": 0.415,
+      "single": {
+        "p10": 1.08,
+        "median": 1.39,
+        "below3": 86.6
+      },
+      "dual": {
+        "p10": 3.64,
+        "median": 7.09,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.69,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "xibei",
+      "fullName": "西北沙漠·炎夏",
+      "bgColor": "#ea580c",
+      "meanSat": 0.337,
+      "meanLum": 0.376,
+      "single": {
+        "p10": 1.08,
+        "median": 1.43,
+        "below3": 84.5
+      },
+      "dual": {
+        "p10": 3.57,
+        "median": 6.63,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.64,
+        "below3": 99.9
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "neimenggu",
+      "fullName": "内蒙古草原·盛夏",
+      "bgColor": "#65a30d",
+      "meanSat": 0.225,
+      "meanLum": 0.389,
+      "single": {
+        "p10": 1.07,
+        "median": 1.33,
+        "below3": 86
+      },
+      "dual": {
+        "p10": 3.59,
+        "median": 7.07,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.63,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "qingzang",
+      "fullName": "青藏高原·寒霜",
+      "bgColor": "#0891b2",
+      "meanSat": 0.172,
+      "meanLum": 0.381,
+      "single": {
+        "p10": 1.08,
+        "median": 1.32,
+        "below3": 89.2
+      },
+      "dual": {
+        "p10": 3.56,
+        "median": 7.11,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.52,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "changbai",
+      "fullName": "长白山雪原·隆冬",
+      "bgColor": "#6366f1",
+      "meanSat": 0.115,
+      "meanLum": 0.457,
+      "single": {
+        "p10": 1.05,
+        "median": 1.34,
+        "below3": 96.9
+      },
+      "dual": {
+        "p10": 3.9,
+        "median": 8.4,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.55,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "sichuan",
+      "fullName": "四川盆地·阴雨",
+      "bgColor": "#7c3aed",
+      "meanSat": 0.084,
+      "meanLum": 0.373,
+      "single": {
+        "p10": 1.07,
+        "median": 1.38,
+        "below3": 86
+      },
+      "dual": {
+        "p10": 3.6,
+        "median": 6.85,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.58,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    }
+  ],
+  "mockHalo": [
+    {
+      "id": "hainan",
+      "fullName": "海南椰林·仲夏",
+      "bgColor": "#0d9488",
+      "meanSat": 0.308,
+      "meanLum": 0.359,
+      "single": {
+        "p10": 1.07,
+        "median": 1.4,
+        "below3": 91.7
+      },
+      "dual": {
+        "p10": 3.52,
+        "median": 6.77,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.45,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "donghai",
+      "fullName": "东海沿岸·春晓",
+      "bgColor": "#0ea5e9",
+      "meanSat": 0.175,
+      "meanLum": 0.353,
+      "single": {
+        "p10": 1.08,
+        "median": 1.46,
+        "below3": 90.1
+      },
+      "dual": {
+        "p10": 3.53,
+        "median": 6.51,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.4,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "jiangnan",
+      "fullName": "江南水乡·烟雨",
+      "bgColor": "#14b8a6",
+      "meanSat": 0.063,
+      "meanLum": 0.375,
+      "single": {
+        "p10": 1.07,
+        "median": 1.39,
+        "below3": 85.4
+      },
+      "dual": {
+        "p10": 3.58,
+        "median": 6.81,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.62,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "guilin",
+      "fullName": "桂林山水·清秋",
+      "bgColor": "#10b981",
+      "meanSat": 0.15,
+      "meanLum": 0.389,
+      "single": {
+        "p10": 1.08,
+        "median": 1.43,
+        "below3": 85.2
+      },
+      "dual": {
+        "p10": 3.61,
+        "median": 6.61,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.66,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "huabei",
+      "fullName": "华北平原·秋收",
+      "bgColor": "#ca8a04",
+      "meanSat": 0.349,
+      "meanLum": 0.415,
+      "single": {
+        "p10": 1.08,
+        "median": 1.39,
+        "below3": 86.6
+      },
+      "dual": {
+        "p10": 3.64,
+        "median": 7.09,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.69,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "xibei",
+      "fullName": "西北沙漠·炎夏",
+      "bgColor": "#ea580c",
+      "meanSat": 0.337,
+      "meanLum": 0.376,
+      "single": {
+        "p10": 1.08,
+        "median": 1.43,
+        "below3": 84.5
+      },
+      "dual": {
+        "p10": 3.57,
+        "median": 6.63,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.64,
+        "below3": 99.9
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "neimenggu",
+      "fullName": "内蒙古草原·盛夏",
+      "bgColor": "#65a30d",
+      "meanSat": 0.225,
+      "meanLum": 0.389,
+      "single": {
+        "p10": 1.07,
+        "median": 1.33,
+        "below3": 86
+      },
+      "dual": {
+        "p10": 3.59,
+        "median": 7.07,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.63,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "qingzang",
+      "fullName": "青藏高原·寒霜",
+      "bgColor": "#0891b2",
+      "meanSat": 0.172,
+      "meanLum": 0.381,
+      "single": {
+        "p10": 1.08,
+        "median": 1.32,
+        "below3": 89.2
+      },
+      "dual": {
+        "p10": 3.56,
+        "median": 7.11,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.52,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "changbai",
+      "fullName": "长白山雪原·隆冬",
+      "bgColor": "#6366f1",
+      "meanSat": 0.115,
+      "meanLum": 0.457,
+      "single": {
+        "p10": 1.05,
+        "median": 1.34,
+        "below3": 96.9
+      },
+      "dual": {
+        "p10": 3.9,
+        "median": 8.4,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.55,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    },
+    {
+      "id": "sichuan",
+      "fullName": "四川盆地·阴雨",
+      "bgColor": "#7c3aed",
+      "meanSat": 0.084,
+      "meanLum": 0.373,
+      "single": {
+        "p10": 1.07,
+        "median": 1.38,
+        "below3": 86
+      },
+      "dual": {
+        "p10": 3.6,
+        "median": 6.85,
+        "below3": 0
+      },
+      "red": {
+        "median": 1.58,
+        "below3": 100
+      },
+      "rect": {
+        "x": 0,
+        "y": 59,
+        "width": 540,
+        "height": 1008
+      }
+    }
+  ]
+}
