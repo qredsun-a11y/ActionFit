@@ -226,6 +226,32 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
   ROOT_REF_DRIFT: 0.02,   // 参考 hip 每帧向当前 hip 缓慢漂移（弹簧回中，长期静止时角色回中央）
   ROOT_JUMP_FREEZE: 0.05, // 归一化 hip 帧间跳变超过此值视为检测跳变/换人，冻结跟随（防瞬移甩飞）
   ROOT_CALM_STREAK: 8,    // 连续 N 帧 hip 稳定才标定跟随基准（避开首帧未收敛/跳变帧）
+  // ★ 运动门控自适应滤波（2026-12-24）：真机实测 12.7~16.7Hz（≈70ms/帧），按帧固定 α 的时间常数
+  //   被放大约 4 倍（ROOT_SMOOTH=0.08 → τ=0.84s；手臂两级联到 90% ≈1.4s），表现为「动作幅度小 + 延迟」。
+  //   静止（gate=0）时完全沿用上面的原强平滑/死区，杜绝站立乱动；连续 2 帧检测到肢体运动才切换到
+  //   按 dt 自适应的短 τ + 小死区，门控快降不拖尾，避免孤立关键点噪声跳变灌入快跟通道。
+  //   根增益/限幅与下蹲 IK 完全不动，保住已验收的下蹲腿型与奖励点/模型脚对位。
+  MOTION_GATE: true,
+  MOTION_CONFIRM: 2,          // 连续 N 帧超阈才开门（滤孤立跳变）
+  MOTION_LO: 0.003,           // 运动量下界（12 肢体关键点逐帧归一化位移均值）
+  MOTION_HI: 0.013,           // 运动量上界
+  MOTION_GATE_UP: 0.6,        // 开门平滑
+  MOTION_GATE_DOWN: 1.0,      // 快降不拖尾：静止立刻回到原强滤
+  ARM_LM_TAU: 0.05,           // 快跟时间常数(s)：手臂 landmark / 骨骼 / 根
+  LM_TAU: 0.07,
+  ARM_BONE_TAU: 0.05,
+  BONE_TAU: 0.07,
+  ROOT_TAU: 0.10,
+  ARM_DIR_DEADZONE_FAST: 1.0, // 快跟死区(°) / 根死区(m)
+  DIR_DEADZONE_FAST: 0.8,
+  ROOT_DEADZONE_FAST: 0.02,
+  ROOT_Y_DEADZONE_FAST: 0.04,
+  _motionGate: 0, _motionHot: 0, _lastMotionLm: null, _lastMotionRaw: null, _lastPoseMs: 0,
+
+  /** 时间常数自适应插值系数：gate=0 时严格返回原 stillAlpha，gate=1 时 α=1-exp(-dt/τ) */
+  _dtAlpha(dt, tau, stillAlpha) {
+    return stillAlpha + (1 - Math.exp(-dt / tau) - stillAlpha) * this._motionGate;
+  },
 
   isReady() { return this._ready; },
   isFailed() { return this._failed; },
@@ -1474,6 +1500,8 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     this._legRest = null;
     this._boneSmoothQ = {};   // 骨骼平滑缓存一并清空，重置后首帧直接落位
     this._lmSmooth = null; this._boneDir = {};  // 输入平滑 + 方向死区状态一并清空
+    this._motionGate = 0; this._motionHot = 0;  // 运动门控状态一并清空
+    this._lastMotionLm = null; this._lastMotionRaw = null; this._lastPoseMs = 0;
     if (this._baseModelPos) this._model.position.copy(this._baseModelPos);
     this._model.updateMatrixWorld(true);
     this._armOffset = this._calcBindOffset();
@@ -1609,6 +1637,39 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       this._poseActive = true;
       this._lastPoseAt = performance.now();
     }
+    // ⓪.0 运动门控：连续 2 帧肢体运动超阈才放行快跟；静止/孤立噪声跳变继续用原强滤。
+    //    同一推理帧被多次 rAF 喂入（lm 引用不变）时保持门控，不误升也不误降。
+    const poseNow = performance.now();
+    const poseDt = this._lastPoseMs
+      ? THREE.MathUtils.clamp((poseNow - this._lastPoseMs) / 1000, 0.01, 0.25)
+      : 1 / 14;
+    this._lastPoseMs = poseNow;
+    if (this.MOTION_GATE) {
+      if (lm !== this._lastMotionLm) {
+        this._lastMotionLm = lm;
+        const prev = this._lastMotionRaw;
+        const keys = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+        let motion = 0;
+        if (prev) {
+          let sum = 0;
+          for (const k of keys) {
+            const q = lm[k], p0 = prev[k];
+            if (q && p0) sum += Math.hypot(q.x - p0.x, q.y - p0.y);
+          }
+          motion = sum / keys.length;
+        }
+        this._lastMotionRaw = lm.map(q => q ? { x: q.x, y: q.y } : null);
+        const rawGate = THREE.MathUtils.clamp(
+          (motion - this.MOTION_LO) / (this.MOTION_HI - this.MOTION_LO), 0, 1);
+        this._motionHot = rawGate > 0.2 ? this._motionHot + 1 : 0;
+        const targetGate = this._motionHot >= this.MOTION_CONFIRM ? rawGate : 0;
+        const ga = targetGate > this._motionGate ? this.MOTION_GATE_UP : this.MOTION_GATE_DOWN;
+        this._motionGate += (targetGate - this._motionGate) * ga;
+      }
+    } else {
+      this._motionGate = 0;
+    }
+
     // ⓪ 输入级平滑：3D 用原始帧，静止时 MediaPipe 每帧仍有微抖。
     //    先对 landmark 做 EMA，从源头滤噪；根节点跳变检测仍用原始 lm（见下）。
     if (!this._lmSmooth || this._lmSmooth.length !== lm.length) {
@@ -1618,7 +1679,9 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
         const q = lm[i], s = this._lmSmooth[i];
         if (!q) continue;
         if (!s) { this._lmSmooth[i] = { x: q.x, y: q.y, z: q.z, visibility: q.visibility }; continue; }
-        const a = (i >= 11 && i <= 16) ? this.ARM_LM_SMOOTH : this.LM_SMOOTH;
+        const a = (i >= 11 && i <= 16)
+          ? this._dtAlpha(poseDt, this.ARM_LM_TAU, this.ARM_LM_SMOOTH)
+          : this._dtAlpha(poseDt, this.LM_TAU, this.LM_SMOOTH);
         s.x += (q.x - s.x) * a;
         s.y += (q.y - s.y) * a;
         s.z += (q.z - s.z) * a;
@@ -1675,15 +1738,17 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
         //      超过死区的大幅位移（真人下蹲/跳跃）才按 ROOT_Y_GAIN 驱动根节点升降，
         //      让髋/上身真实下沉或上抬（这正是骨骼方向驱动丢失的绝对高度信息）。
         const d = hip.clone().sub(this._rootRef.hip);
-        if (Math.abs(d.x) < this.ROOT_DEADZONE) d.x = 0;
-        if (Math.abs(d.y) < this.ROOT_Y_DEADZONE) d.y = 0;
+        const dzX = this.ROOT_DEADZONE + (this.ROOT_DEADZONE_FAST - this.ROOT_DEADZONE) * this._motionGate;
+        const dzY = this.ROOT_Y_DEADZONE + (this.ROOT_Y_DEADZONE_FAST - this.ROOT_Y_DEADZONE) * this._motionGate;
+        if (Math.abs(d.x) < dzX) d.x = 0;
+        if (Math.abs(d.y) < dzY) d.y = 0;
         d.x = THREE.MathUtils.clamp(d.x * MAP.SCALE * this.ROOT_GAIN, -this.ROOT_MAX, this.ROOT_MAX);
         // ★ 2026-12-22：hip 已由 _toPoints 乘过 MAP.SCALE（模型空间），这里不能再乘一次。
         //   旧代码 d.y*MAP.SCALE*GAIN 使有效增益 ×3（0.85→2.55），下蹲打满 ROOT_Y_MAX 限幅、
         //   脚底几乎蹲穿地。去掉后有效增益=ROOT_Y_GAIN，下移约 0.34m（身高 17%）。
         d.y = THREE.MathUtils.clamp(d.y * this.ROOT_Y_GAIN, -this.ROOT_Y_MAX, this.ROOT_Y_MAX);
         const target = this._rootRef.modelPos.clone().add(d);
-        this._rootSmooth.lerp(target, this.ROOT_SMOOTH);
+        this._rootSmooth.lerp(target, this._dtAlpha(poseDt, this.ROOT_TAU, this.ROOT_SMOOTH));
         this._model.position.copy(this._rootSmooth);
         // ★ 同步裁剪 shader 的根 y 补偿：让机甲头裁剪坐标不受下蹲/跳跃升降影响。
         if (this._maskCutUniforms && this._maskCutUniforms.rootY) {
@@ -1757,8 +1822,12 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       // 🔧 方向死区：与上一帧方向夹角小于阈值时视为静止噪声，沿用上一帧方向，
       //    彻底消除「真人不动、骨骼仍随 landmark 微抖乱转」。真人大动作不会被锁住。
       const isArm = name.indexOf('Arm') >= 0;
-      const deadzone = isArm ? this.ARM_DIR_DEADZONE_DEG : this.DIR_DEADZONE_DEG;
-      const smooth = isArm ? this.ARM_BONE_SMOOTH : this.BONE_SMOOTH;
+      const dzStill = isArm ? this.ARM_DIR_DEADZONE_DEG : this.DIR_DEADZONE_DEG;
+      const dzFast = isArm ? this.ARM_DIR_DEADZONE_FAST : this.DIR_DEADZONE_FAST;
+      const deadzone = dzStill + (dzFast - dzStill) * this._motionGate;
+      const smooth = this._dtAlpha(poseDt,
+        isArm ? this.ARM_BONE_TAU : this.BONE_TAU,
+        isArm ? this.ARM_BONE_SMOOTH : this.BONE_SMOOTH);
       const prevDir = this._boneDir[name];
       if (prevDir) {
         const cosA = THREE.MathUtils.clamp(dir.dot(prevDir), -1, 1);

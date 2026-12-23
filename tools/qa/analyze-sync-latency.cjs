@@ -213,11 +213,11 @@ function metrics(seq, key, fromMs, toMs) {
 }
 
 const SCENARIOS = {
-  '当前产品': { ...CUR, adaptive: false },
+  '门控前基线(固定α)': { ...CUR, adaptive: false },
   '仅关死区': { ...CUR, adaptive: false, ARM_DIR_DEADZONE_DEG: 0, DIR_DEADZONE_DEG: 0, ROOT_DEADZONE: 0, ROOT_Y_DEADZONE: 0 },
   '仅缩短滤波(自适应τ)': { ...CUR, ...OPT },
   '优化组合(τ+小死区)': { ...CUR, ...OPT, adaptive: true },
-  '运动门控(推荐)': { ...CUR, ...OPT, adaptive: true, motionGate: true },
+  '运动门控(方案1·已落地)': { ...CUR, ...OPT, adaptive: true, motionGate: true },
 };
 
 /** 静止段抖动：模型输出相对均值的峰峰值（衡量「静止不乱动」） */
@@ -255,10 +255,10 @@ for (const f of files) {
 console.log('=== 真机 8 动作骨架离线重放：滤波链对「幅度 / 延迟」的影响 ===');
 console.log('采样率：' + rows.map(r => r.hz).join(' / ') + ' Hz（真机实测，每帧 ≈ ' +
             (1000 / (rows.reduce((s, r) => s + r.hz, 0) / rows.length)).toFixed(0) + ' ms）');
-console.log('\n【1】当前产品逐动作幅度达成率（模型峰值 / 真人峰值）与滞后');
+console.log('\n【1】门控前基线（固定 α）逐动作幅度达成率（模型峰值 / 真人峰值）与滞后');
 console.log('动作'.padEnd(13) + '上臂/前臂幅度  滞后    根Y幅度  滞后    根X幅度  滞后    腿幅度  滞后');
 for (const r of rows) {
-  const c = r.by['当前产品'];
+  const c = r.by['门控前基线(固定α)'];
   const cell = (m, w = 8) => (m ? (m.ratio * 100).toFixed(0).padStart(w) + '% ' + (m.lagMs / 1000).toFixed(2).padStart(5) + 's' : '-');
   console.log(r.action.padEnd(13) + cell(c.arm) + '  ' + cell(c.rootY) + '  ' + cell(c.rootX) + '  ' + cell(c.leg));
 }
