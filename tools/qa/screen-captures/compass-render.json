@@ -1,0 +1,479 @@
+[
+  {
+    "level": "hainan",
+    "action": "walk",
+    "hot": false,
+    "tag": "脚下/待命中",
+    "calls": [
+      {
+        "x": 243.8,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      },
+      {
+        "x": 301.6,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      }
+    ],
+    "points": [
+      {
+        "id": "leftFoot",
+        "group": "foot",
+        "bgLum": 0.016,
+        "ink": 8976,
+        "p90": 5.62,
+        "max": 14.7,
+        "bandP90": 9.62,
+        "bandMax": 15.13,
+        "bandBelow3": 57.1
+      },
+      {
+        "id": "rightFoot",
+        "group": "foot",
+        "bgLum": 0.037,
+        "ink": 8648,
+        "p90": 4.78,
+        "max": 11.98,
+        "bandP90": 9.47,
+        "bandMax": 12.71,
+        "bandBelow3": 58.2
+      }
+    ],
+    "leak": 66,
+    "leakIds": [
+      "leftUpper:17",
+      "highCenter:49"
+    ],
+    "bridge": {
+      "ratio": 0.979,
+      "gapPx": 5.3
+    }
+  },
+  {
+    "level": "hainan",
+    "action": "bothraise",
+    "hot": false,
+    "tag": "空中/待命中",
+    "calls": [
+      {
+        "x": 192.6,
+        "y": 222.8,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.6,
+        "y": 212.7,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.647,
+        "ink": 8124,
+        "p90": 1.4,
+        "max": 10.22,
+        "bandP90": 2.81,
+        "bandMax": 11.13,
+        "bandBelow3": 98.8
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.655,
+        "ink": 7969,
+        "p90": 1.45,
+        "max": 12.35,
+        "bandP90": 2.86,
+        "bandMax": 10.58,
+        "bandBelow3": 95.7
+      }
+    ],
+    "leak": 163,
+    "leakIds": [
+      "leftUpper:14",
+      "leftFoot:32",
+      "rightFoot:23",
+      "lowCenter:26",
+      "highCenter:68"
+    ],
+    "bridge": null
+  },
+  {
+    "level": "hainan",
+    "action": "bothraise",
+    "hot": true,
+    "tag": "空中/命中充能",
+    "calls": [
+      {
+        "x": 192.5,
+        "y": 222.9,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.5,
+        "y": 212.8,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.647,
+        "ink": 8105,
+        "p90": 1.5,
+        "max": 10.11,
+        "bandP90": 2.81,
+        "bandMax": 11.61,
+        "bandBelow3": 97
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.655,
+        "ink": 8072,
+        "p90": 1.47,
+        "max": 12.33,
+        "bandP90": 2.85,
+        "bandMax": 11.56,
+        "bandBelow3": 95.6
+      }
+    ],
+    "leak": 137,
+    "leakIds": [
+      "leftUpper:14",
+      "leftFoot:21",
+      "rightFoot:20",
+      "lowCenter:21",
+      "highCenter:61"
+    ],
+    "bridge": null
+  },
+  {
+    "level": "jiangnan",
+    "action": "walk",
+    "hot": false,
+    "tag": "脚下/待命中",
+    "calls": [
+      {
+        "x": 243.8,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      },
+      {
+        "x": 301.6,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      }
+    ],
+    "points": [
+      {
+        "id": "leftFoot",
+        "group": "foot",
+        "bgLum": 0.016,
+        "ink": 9106,
+        "p90": 5.57,
+        "max": 14.78,
+        "bandP90": 9.74,
+        "bandMax": 15.13,
+        "bandBelow3": 58.2
+      },
+      {
+        "id": "rightFoot",
+        "group": "foot",
+        "bgLum": 0.038,
+        "ink": 8786,
+        "p90": 4.96,
+        "max": 12.04,
+        "bandP90": 9.49,
+        "bandMax": 13.01,
+        "bandBelow3": 59.5
+      }
+    ],
+    "leak": 142,
+    "leakIds": [
+      "leftUpper:23",
+      "highCenter:119"
+    ],
+    "bridge": {
+      "ratio": 1,
+      "gapPx": 5.3
+    }
+  },
+  {
+    "level": "jiangnan",
+    "action": "bothraise",
+    "hot": false,
+    "tag": "空中/待命中",
+    "calls": [
+      {
+        "x": 192.4,
+        "y": 223.3,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.4,
+        "y": 213.2,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.708,
+        "ink": 7678,
+        "p90": 1.67,
+        "max": 10.83,
+        "bandP90": 2.92,
+        "bandMax": 12.3,
+        "bandBelow3": 95.3
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.742,
+        "ink": 7712,
+        "p90": 1.72,
+        "max": 12.6,
+        "bandP90": 3.02,
+        "bandMax": 12.09,
+        "bandBelow3": 88.9
+      }
+    ],
+    "leak": 130,
+    "leakIds": [
+      "leftUpper:6",
+      "leftFoot:24",
+      "rightFoot:20",
+      "lowCenter:15",
+      "highCenter:65"
+    ],
+    "bridge": null
+  },
+  {
+    "level": "jiangnan",
+    "action": "bothraise",
+    "hot": true,
+    "tag": "空中/命中充能",
+    "calls": [
+      {
+        "x": 192.7,
+        "y": 222.6,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.7,
+        "y": 212.5,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.708,
+        "ink": 8273,
+        "p90": 1.39,
+        "max": 10.8,
+        "bandP90": 2.9,
+        "bandMax": 11.69,
+        "bandBelow3": 94.6
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.736,
+        "ink": 8279,
+        "p90": 1.35,
+        "max": 12.53,
+        "bandP90": 2.99,
+        "bandMax": 11.36,
+        "bandBelow3": 90
+      }
+    ],
+    "leak": 211,
+    "leakIds": [
+      "leftUpper:19",
+      "leftFoot:32",
+      "rightFoot:32",
+      "lowCenter:44",
+      "highCenter:84"
+    ],
+    "bridge": null
+  },
+  {
+    "level": "guilin",
+    "action": "walk",
+    "hot": false,
+    "tag": "脚下/待命中",
+    "calls": [
+      {
+        "x": 243.8,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      },
+      {
+        "x": 301.6,
+        "y": 706.1,
+        "rx": 26.3,
+        "ry": 90
+      }
+    ],
+    "points": [
+      {
+        "id": "leftFoot",
+        "group": "foot",
+        "bgLum": 0.016,
+        "ink": 9116,
+        "p90": 5.55,
+        "max": 14.96,
+        "bandP90": 9.77,
+        "bandMax": 15.13,
+        "bandBelow3": 58.3
+      },
+      {
+        "id": "rightFoot",
+        "group": "foot",
+        "bgLum": 0.038,
+        "ink": 8787,
+        "p90": 4.96,
+        "max": 12.08,
+        "bandP90": 9.52,
+        "bandMax": 13.01,
+        "bandBelow3": 58.9
+      }
+    ],
+    "leak": 167,
+    "leakIds": [
+      "leftUpper:21",
+      "highCenter:146"
+    ],
+    "bridge": {
+      "ratio": 1,
+      "gapPx": 5.3
+    }
+  },
+  {
+    "level": "guilin",
+    "action": "bothraise",
+    "hot": false,
+    "tag": "空中/待命中",
+    "calls": [
+      {
+        "x": 192.3,
+        "y": 223.5,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.3,
+        "y": 213.4,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.716,
+        "ink": 7644,
+        "p90": 1.53,
+        "max": 10.95,
+        "bandP90": 2.94,
+        "bandMax": 11.88,
+        "bandBelow3": 94.4
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.713,
+        "ink": 7651,
+        "p90": 1.67,
+        "max": 12.11,
+        "bandP90": 2.98,
+        "bandMax": 10.95,
+        "bandBelow3": 92
+      }
+    ],
+    "leak": 51,
+    "leakIds": [
+      "leftUpper:1",
+      "leftFoot:9",
+      "rightFoot:3",
+      "lowCenter:6",
+      "highCenter:32"
+    ],
+    "bridge": null
+  },
+  {
+    "level": "guilin",
+    "action": "bothraise",
+    "hot": true,
+    "tag": "空中/命中充能",
+    "calls": [
+      {
+        "x": 192.7,
+        "y": 222.5,
+        "rx": 40.5,
+        "ry": 50.4
+      },
+      {
+        "x": 327.7,
+        "y": 212.5,
+        "rx": 40.5,
+        "ry": 50.4
+      }
+    ],
+    "points": [
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "bgLum": 0.716,
+        "ink": 7584,
+        "p90": 1.37,
+        "max": 10.98,
+        "bandP90": 2.84,
+        "bandMax": 13.2,
+        "bandBelow3": 95
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "bgLum": 0.713,
+        "ink": 7570,
+        "p90": 1.36,
+        "max": 12.1,
+        "bandP90": 2.92,
+        "bandMax": 11.64,
+        "bandBelow3": 92.8
+      }
+    ],
+    "leak": 208,
+    "leakIds": [
+      "leftUpper:19",
+      "leftFoot:33",
+      "rightFoot:31",
+      "lowCenter:46",
+      "highCenter:79"
+    ],
+    "bridge": null
+  }
+]

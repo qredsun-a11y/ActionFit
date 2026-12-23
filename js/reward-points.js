@@ -575,6 +575,139 @@
       this._bursts = this._bursts.filter(b => this._now - b.t < 0.5);
     },
 
+    // ===== 新中式流光罗盘能量阵（纯 Canvas 2D 矢量绘制，无外部图片依赖）=====
+    // 四层：① 琥珀锚边 + 琉璃渐变底盘 ② 外圈主环 + 四象限旋转流光轨
+    //      ③ 双叠八角星几何阵 + 四方位菱形刻度 ④ 中心呼吸光核 + 命中态强化
+    // 几何等价于标准圆罗盘经 translate + scale(rx/baseR, ry/baseR) 仿射映射到判定椭圆；
+    // 但路径直接用 (rx,ry) 构造、线宽保持屏幕空间恒定 —— 脚点 rx:ry≈0.29，
+    // 裸 scale 会让描边沿两轴 3.4× 畸变，破坏「线条大气利落、贴合不变形」。
+    _drawCompassArray(ctx, x, y, rx, ry, t, opt) {
+      const hot = !!(opt && opt.hot);
+      const compact = !!(opt && opt.compact);
+      const cooldownRatio = (opt && opt.cooldownRatio) || 0;
+      const R = Math.min(rx, ry);
+      const k = clamp(R / 34, 0.55, 1.15);
+      const spin = hot ? 2.5 : 1;
+      const outerA = t * 0.6 * spin;              // 顺时针
+      const innerA = -t * 0.3 * spin;             // 逆时针
+      const anchorW = compact ? 2.2 : 5 * k;
+      const mainW = compact ? 1.8 : 2.5 * k;
+      const blur = compact ? 3 : (hot ? 20 : 14 * k);
+
+      ctx.save();
+      ctx.translate(x, y);
+
+      // ── 第一层：暖金琉璃底盘光晕 ──
+      // 1. 深琥珀褐色对比度锚边（沿外边界）
+      ctx.strokeStyle = 'rgba(120,53,15,0.7)';
+      ctx.lineWidth = anchorW;
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+
+      // 2. 琉璃径向渐变底色（覆盖完整 (rx,ry) 判定区，通透不挡后方角色）
+      ctx.save();
+      ctx.scale(Math.max(rx, 1), Math.max(ry, 1));
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, hot ? 'rgba(254,240,138,0.36)' : 'rgba(251,191,36,0.28)');
+      g.addColorStop(1, hot ? 'rgba(245,158,11,0.06)' : 'rgba(245,158,11,0.04)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      // ── 第二层：外圈旋转「四象限断续流光轨」 ──
+      ctx.save();
+      ctx.shadowColor = 'rgba(251,191,36,0.85)';
+      ctx.shadowBlur = blur;
+      ctx.strokeStyle = hot ? '#FEF08A' : '#FBBF24';
+      ctx.lineWidth = mainW;
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      // 外侧 1.06 倍半径处 4 段 55° 对称圆弧（紧邻点位省略，防两环桥接）
+      if (!compact) {
+        const arcSpan = 55 * Math.PI / 180;
+        const f = 1.06;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 4; i++) {
+          const a0 = outerA + i * Math.PI / 2;
+          ctx.strokeStyle = hot ? '#FFFFFF' : '#FBBF24';
+          ctx.lineWidth = 1.8 * k;
+          ctx.beginPath(); ctx.ellipse(0, 0, rx * f, ry * f, 0, a0, a0 + arcSpan); ctx.stroke();
+          if (i === 0 || i === 2) {
+            ctx.strokeStyle = hot ? '#FFFFFF' : '#FEF9C3';
+            ctx.lineWidth = 1.5 * k;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rx * f, ry * f, 0, a0 + arcSpan * 0.18, a0 + arcSpan * 0.82);
+            ctx.stroke();
+          }
+        }
+        ctx.lineCap = 'butt';
+      }
+
+      // ── 第三层：内圈「双叠八角星几何阵」 ──
+      const sf = 0.68;
+      ctx.strokeStyle = hot ? 'rgba(254,240,138,0.85)' : 'rgba(253,224,71,0.6)';
+      ctx.lineWidth = compact ? 1.1 : 1.5 * k;
+      for (let q = 0; q < 2; q++) {
+        const rot = innerA + q * Math.PI / 4;
+        ctx.beginPath();
+        for (let j = 0; j < 4; j++) {
+          const a = rot + j * Math.PI / 2;
+          const px = Math.cos(a) * rx * sf, py = Math.sin(a) * ry * sf;
+          if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath(); ctx.stroke();
+      }
+
+      // 四方位菱形刻度（东西南北锚点）
+      const ds = compact ? 2.6 : 4.2 * k;
+      ctx.fillStyle = hot ? '#FFFFFF' : '#FDE047';
+      const dirs = [[0, -ry], [rx, 0], [0, ry], [-rx, 0]];
+      dirs.forEach(d => {
+        const px = d[0], py = d[1];
+        ctx.beginPath();
+        ctx.moveTo(px, py - ds);
+        ctx.lineTo(px + ds * 0.72, py);
+        ctx.lineTo(px, py + ds);
+        ctx.lineTo(px - ds * 0.72, py);
+        ctx.closePath(); ctx.fill();
+      });
+
+      // ── 第四层：中心阴阳聚能点 + 命中态扩散波纹 ──
+      const breath = 0.75 + 0.25 * Math.sin(t * (hot ? 10 : 4));
+      const coreR = compact ? 3 : 4;
+      ctx.save();
+      ctx.shadowColor = 'rgba(251,191,36,0.95)';
+      ctx.shadowBlur = compact ? 5 : (hot ? 18 : 12);
+      ctx.fillStyle = hot ? '#FFFFFF' : '#FEF9C3';
+      ctx.beginPath(); ctx.arc(0, 0, coreR, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = hot ? 'rgba(255,255,255,0.9)' : 'rgba(254,240,138,0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0, 0, coreR + 4 * breath, 0, Math.PI * 2); ctx.stroke();
+
+      if (hot) {
+        const p = (t * 1.2) % 1;
+        ctx.save();
+        ctx.globalAlpha = (1 - p) * 0.8;
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = 2.5 * (1 - p) + 0.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx * (1 + 0.32 * p), ry * (1 + 0.32 * p), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 冷却读秒弧（保留信息，换暖金色）
+      if (cooldownRatio > 0) {
+        ctx.strokeStyle = 'rgba(253,224,71,0.9)';
+        ctx.lineWidth = compact ? 2 : 2.8 * k;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cooldownRatio);
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+
     /** 绘制到独立 reward-canvas，层级高于 3D 角色 */
     draw(canvas, w, h) {
       if (!canvas) return;
@@ -633,39 +766,42 @@
         || null;
       if (!lm) return;
 
+      const t = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() * 0.001 : Date.now() * 0.001;
       const group = GROUPS[this._activeGroup];
+      // ★ 只展示当前动作所需的奖励区域，其余点位一律不画（不再同时铺满全屏）
+      const placed = [];
       POINTS.forEach(p => {
-        const isActive = group.required.indexOf(p.id) >= 0;
+        if (group.required.indexOf(p.id) < 0) return;
         const pos = this._pointPos(p, lm);
         if (!pos) return;
-        const x = pos.x * w, y = pos.y * h;
         const sc = pos.s || 1;
-        const rx = p.rx * w * sc, ry = p.ry * h * sc;
+        placed.push({ p, x: pos.x * w, y: pos.y * h, rx: p.rx * w * sc, ry: p.ry * h * sc });
+      });
+      placed.forEach((q, idx) => {
+        const p = q.p;
         const s = this._state[p.id];
-        ctx.save();
-        ctx.translate(x, y);
-        if (isActive) {
-          const ready = s.armed;
-          ctx.strokeStyle = ready ? 'rgba(34,211,238,0.95)' : 'rgba(148,163,184,0.45)';
-          ctx.lineWidth = ready ? 3 : 1.5;
-          ctx.fillStyle = ready ? 'rgba(34,211,238,0.18)' : 'rgba(148,163,184,0.08)';
-          ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-          if (!ready && s.cooldownUntil > this._now) {
-            const total = this._cooldownFor(this._activeGroup, this._activeAction);
-            const ratio = clamp((s.cooldownUntil - this._now) / total, 0, 1);
-            ctx.strokeStyle = 'rgba(251,191,36,0.9)';
-            ctx.lineWidth = 3;
-            ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio); ctx.stroke();
-          }
-          ctx.fillStyle = ready ? '#e0f2fe' : '#94a3b8';
-          ctx.font = '12px system-ui';
-          ctx.textAlign = 'center';
-          ctx.fillText(p.label, 0, -ry - 8);
-        } else {
-          ctx.strokeStyle = 'rgba(148,163,184,0.18)';
-          ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.ellipse(0, 0, rx * 0.8, ry * 0.8, 0, 0, Math.PI * 2); ctx.stroke();
+        const hot = !s.armed || s.inside;
+        // 紧邻点位（脚点两环净距仅 5.3px）收敛锚边与外轨，防相互桥接
+        const compact = placed.some((o, j) => j !== idx &&
+          Math.hypot(o.x - q.x, o.y - q.y) < q.rx + o.rx + 14);
+        let cooldownRatio = 0;
+        if (!s.armed && s.cooldownUntil > this._now) {
+          const total = this._cooldownFor(this._activeGroup, this._activeAction);
+          cooldownRatio = clamp((s.cooldownUntil - this._now) / total, 0, 1);
         }
+        this._drawCompassArray(ctx, q.x, q.y, q.rx, q.ry, t, {
+          hot, compact, cooldownRatio,
+        });
+        ctx.save();
+        ctx.font = '600 12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(3,7,18,0.85)';
+        ctx.strokeText(p.label, q.x, q.y - q.ry - 9);
+        ctx.fillStyle = hot ? '#FFFFFF' : '#FEF08A';
+        ctx.fillText(p.label, q.x, q.y - q.ry - 9);
         ctx.restore();
       });
 
