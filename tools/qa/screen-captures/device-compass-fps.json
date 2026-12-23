@@ -1,0 +1,81 @@
+{
+  "checks": {
+    "version": "20261223e",
+    "css": true,
+    "pose": {
+      "running": true,
+      "lm": 33,
+      "ready": true,
+      "vis": true,
+      "state": "idle"
+    },
+    "mode": "human",
+    "onlyActive": true,
+    "callChecks": [
+      {
+        "tag": "脚下待命中",
+        "drawn": 2,
+        "required": 2,
+        "ok": true
+      },
+      {
+        "tag": "空中待命中",
+        "drawn": 2,
+        "required": 2,
+        "ok": true
+      },
+      {
+        "tag": "命中充能",
+        "drawn": 2,
+        "required": 2,
+        "ok": true
+      }
+    ],
+    "fps": 17,
+    "fpsCyan": 14.8,
+    "fpsRe": 15.7,
+    "drawMean": 0,
+    "drawP95": 0,
+    "fpsOk": false,
+    "runtimeOk": true,
+    "allGreen": false
+  },
+  "compass": {
+    "fps": 17,
+    "frameMean": 58.84,
+    "frameP50": 66.5,
+    "frameP95": 66.7,
+    "frameMax": 83.3,
+    "drawN": 0,
+    "drawMean": 0,
+    "drawP95": 0,
+    "drawMax": 0
+  },
+  "cyan": {
+    "fps": 14.8,
+    "frameMean": 67.79,
+    "frameP50": 66.7,
+    "frameP95": 83.3,
+    "frameMax": 83.5,
+    "drawN": 0,
+    "drawMean": 0,
+    "drawP95": 0,
+    "drawMax": 0
+  },
+  "compass2": {
+    "fps": 15.7,
+    "frameMean": 63.81,
+    "frameP50": 66.6,
+    "frameP95": 83.3,
+    "frameMax": 83.4,
+    "drawN": 0,
+    "drawMean": 0,
+    "drawP95": 0,
+    "drawMax": 0
+  },
+  "shots": [
+    "脚下待命中",
+    "空中待命中",
+    "命中充能"
+  ]
+}
