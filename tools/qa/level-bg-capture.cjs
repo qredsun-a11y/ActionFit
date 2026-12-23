@@ -65,7 +65,7 @@ const PAINT_POINTS = `
   }
 `;
 
-async function capture(modeName) {
+async function capture(modeName, opts) {
   const mode = MODES[modeName];
   if (!mode) throw new Error('未知模式: ' + modeName);
 
@@ -169,6 +169,15 @@ async function capture(modeName) {
   const levelIds = JSON.parse(await ev(
     "(function(){return JSON.stringify(MF.Levels.ALL_LEVELS.map(function(l){return l.id;}));})()"));
 
+  // 对照口径：清空位图路径 → 强制走程序化回退，用同一套指标量出「改造前」的背景数值。
+  // 必须在预热/解码之后执行，否则首帧连位图都取不到（那是另一回事）。
+  if (opts && opts.forceProcedural) {
+    await ev(`(function(){
+      MF.Levels.ALL_LEVELS.forEach(function(lv){ if (lv.scene) lv.scene.img = null; });
+      return true;
+    })()`);
+  }
+
   const rows = [];
   const pngs = [];
   for (const id of levelIds) {
@@ -230,6 +239,8 @@ async function capture(modeName) {
 
       var out = {
         id: lv.id, fullName: lv.fullName, bgColor: lv.bgColor,
+        backdrop: (lv.scene && lv.scene.img) ? 'bitmap' : 'procedural',
+        backdropImg: (lv.scene && lv.scene.img) ? lv.scene.img : null,
         meanSat:+(satSum/n).toFixed(3), meanLum:+(lumSum/n).toFixed(3),
         single: { p10:+pct(aR,0.1).toFixed(2), median:+pct(aR,0.5).toFixed(2), below3:+(below(aR,3)*100).toFixed(1) },
         dual:   { p10:+pct(bL,0.1).toFixed(2), median:+pct(bL,0.5).toFixed(2), below3:+(below(bL,3)*100).toFixed(1) },
@@ -262,7 +273,7 @@ async function capture(modeName) {
 }
 
 /** 把逐关舞台实拍拼成一张对照大图（页面内合成，避免引入图像库） */
-async function montage(base, pngs, title, subtitle, titles) {
+async function montage(base, pngs, title, subtitle, titles, colsArg) {
   const urls = pngs.map(p => 'data:image/png;base64,' + p.data);
   for (let i = 0; i < urls.length; i++) {
     await base.ev(`(async function(){
@@ -275,7 +286,7 @@ async function montage(base, pngs, title, subtitle, titles) {
     var IMGS = window.__MONT_IMGS;
     var fulls = ${JSON.stringify(titles)};
     var TW = 216, TH = 396, PAD = 12, LBL = 42, HDR = 48;
-    var cols = 5, rowsN = Math.ceil(IMGS.length / cols);
+    var cols = ${colsArg || 5}, rowsN = Math.ceil(IMGS.length / cols);
     var sheet = document.createElement('canvas');
     sheet.width = PAD + cols * (TW + PAD);
     sheet.height = HDR + PAD + rowsN * (TH + LBL + PAD);

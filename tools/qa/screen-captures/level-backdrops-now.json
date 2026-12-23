@@ -3,6 +3,8 @@
     "id": "hainan",
     "fullName": "海南椰林·仲夏",
     "bgColor": "#0d9488",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/hainan.webp",
     "meanSat": 0.317,
     "meanLum": 0.28,
     "single": {
@@ -24,17 +26,17 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.356,
-        "y": 0.282,
-        "contrast": 1.19,
+        "x": 0.357,
+        "y": 0.281,
+        "contrast": 1.18,
         "ok": false
       },
       {
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.646,
-        "y": 0.247,
+        "x": 0.647,
+        "y": 0.246,
         "contrast": 1.22,
         "ok": false
       },
@@ -42,8 +44,8 @@
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.356,
-        "y": 0.222,
+        "x": 0.357,
+        "y": 0.221,
         "contrast": 1.19,
         "ok": false
       },
@@ -51,8 +53,8 @@
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.606,
-        "y": 0.212,
+        "x": 0.607,
+        "y": 0.211,
         "contrast": 1.22,
         "ok": false
       },
@@ -122,6 +124,8 @@
     "id": "donghai",
     "fullName": "东海沿岸·春晓",
     "bgColor": "#0ea5e9",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/donghai.webp",
     "meanSat": 0.294,
     "meanLum": 0.261,
     "single": {
@@ -143,8 +147,8 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.357,
-        "y": 0.281,
+        "x": 0.356,
+        "y": 0.282,
         "contrast": 1.15,
         "ok": false
       },
@@ -152,17 +156,17 @@
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.647,
-        "y": 0.246,
-        "contrast": 1.14,
+        "x": 0.646,
+        "y": 0.247,
+        "contrast": 1.13,
         "ok": false
       },
       {
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.357,
-        "y": 0.221,
+        "x": 0.356,
+        "y": 0.222,
         "contrast": 1.16,
         "ok": false
       },
@@ -170,9 +174,9 @@
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.607,
-        "y": 0.211,
-        "contrast": 1.17,
+        "x": 0.606,
+        "y": 0.212,
+        "contrast": 1.16,
         "ok": false
       },
       {
@@ -241,6 +245,8 @@
     "id": "jiangnan",
     "fullName": "江南水乡·烟雨",
     "bgColor": "#14b8a6",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/jiangnan.webp",
     "meanSat": 0.187,
     "meanLum": 0.318,
     "single": {
@@ -360,6 +366,8 @@
     "id": "guilin",
     "fullName": "桂林山水·清秋",
     "bgColor": "#10b981",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/guilin.webp",
     "meanSat": 0.25,
     "meanLum": 0.331,
     "single": {
@@ -381,8 +389,8 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.356,
-        "y": 0.282,
+        "x": 0.357,
+        "y": 0.281,
         "contrast": 1.32,
         "ok": false
       },
@@ -390,17 +398,17 @@
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.646,
-        "y": 0.247,
-        "contrast": 1.32,
+        "x": 0.647,
+        "y": 0.246,
+        "contrast": 1.33,
         "ok": false
       },
       {
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.356,
-        "y": 0.222,
+        "x": 0.357,
+        "y": 0.221,
         "contrast": 1.3,
         "ok": false
       },
@@ -408,8 +416,8 @@
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.606,
-        "y": 0.212,
+        "x": 0.607,
+        "y": 0.211,
         "contrast": 1.33,
         "ok": false
       },
@@ -479,6 +487,8 @@
     "id": "huabei",
     "fullName": "华北平原·秋收",
     "bgColor": "#ca8a04",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/huabei.webp",
     "meanSat": 0.291,
     "meanLum": 0.341,
     "single": {
@@ -500,8 +510,8 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.357,
-        "y": 0.281,
+        "x": 0.356,
+        "y": 0.282,
         "contrast": 1.38,
         "ok": false
       },
@@ -509,8 +519,8 @@
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.647,
-        "y": 0.246,
+        "x": 0.646,
+        "y": 0.247,
         "contrast": 1.35,
         "ok": false
       },
@@ -518,18 +528,18 @@
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.357,
-        "y": 0.221,
-        "contrast": 1.35,
+        "x": 0.356,
+        "y": 0.222,
+        "contrast": 1.36,
         "ok": false
       },
       {
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.607,
-        "y": 0.211,
-        "contrast": 1.36,
+        "x": 0.606,
+        "y": 0.212,
+        "contrast": 1.35,
         "ok": false
       },
       {
@@ -598,6 +608,8 @@
     "id": "xibei",
     "fullName": "西北沙漠·炎夏",
     "bgColor": "#ea580c",
+    "backdrop": "bitmap",
+    "backdropImg": "assets/backgrounds/xibei.webp",
     "meanSat": 0.292,
     "meanLum": 0.319,
     "single": {
@@ -620,8 +632,8 @@
         "group": "leftUpper",
         "active": false,
         "x": 0.356,
-        "y": 0.282,
-        "contrast": 1.29,
+        "y": 0.281,
+        "contrast": 1.3,
         "ok": false
       },
       {
@@ -629,7 +641,7 @@
         "group": "rightUpper",
         "active": false,
         "x": 0.646,
-        "y": 0.247,
+        "y": 0.246,
         "contrast": 1.3,
         "ok": false
       },
@@ -638,7 +650,7 @@
         "group": "bothUpper",
         "active": false,
         "x": 0.356,
-        "y": 0.222,
+        "y": 0.221,
         "contrast": 1.28,
         "ok": false
       },
@@ -647,7 +659,7 @@
         "group": "bothUpper",
         "active": false,
         "x": 0.606,
-        "y": 0.212,
+        "y": 0.211,
         "contrast": 1.3,
         "ok": false
       },
@@ -717,6 +729,8 @@
     "id": "neimenggu",
     "fullName": "内蒙古草原·盛夏",
     "bgColor": "#65a30d",
+    "backdrop": "procedural",
+    "backdropImg": null,
     "meanSat": 0.552,
     "meanLum": 0.246,
     "single": {
@@ -738,7 +752,7 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.356,
+        "x": 0.357,
         "y": 0.281,
         "contrast": 1.06,
         "ok": false
@@ -747,7 +761,7 @@
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.646,
+        "x": 0.647,
         "y": 0.246,
         "contrast": 1.07,
         "ok": false
@@ -756,7 +770,7 @@
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.356,
+        "x": 0.357,
         "y": 0.221,
         "contrast": 1.14,
         "ok": false
@@ -765,7 +779,7 @@
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.606,
+        "x": 0.607,
         "y": 0.211,
         "contrast": 1.12,
         "ok": false
@@ -836,125 +850,8 @@
     "id": "qingzang",
     "fullName": "青藏高原·寒霜",
     "bgColor": "#0891b2",
-    "meanSat": 0.553,
-    "meanLum": 0.246,
-    "single": {
-      "p10": 1.06,
-      "median": 3.45,
-      "below3": 42.6
-    },
-    "dual": {
-      "p10": 3.64,
-      "median": 4.89,
-      "below3": 0
-    },
-    "red": {
-      "median": 2.35,
-      "below3": 87.4
-    },
-    "points": [
-      {
-        "id": "leftUpper",
-        "group": "leftUpper",
-        "active": false,
-        "x": 0.357,
-        "y": 0.281,
-        "contrast": 1.06,
-        "ok": false
-      },
-      {
-        "id": "rightUpper",
-        "group": "rightUpper",
-        "active": false,
-        "x": 0.647,
-        "y": 0.246,
-        "contrast": 1.07,
-        "ok": false
-      },
-      {
-        "id": "bothLeftUp",
-        "group": "bothUpper",
-        "active": false,
-        "x": 0.357,
-        "y": 0.221,
-        "contrast": 1.14,
-        "ok": false
-      },
-      {
-        "id": "bothRightUp",
-        "group": "bothUpper",
-        "active": false,
-        "x": 0.607,
-        "y": 0.211,
-        "contrast": 1.12,
-        "ok": false
-      },
-      {
-        "id": "leftSide",
-        "group": "sidePair",
-        "active": false,
-        "x": 0.208,
-        "y": 0.301,
-        "contrast": 1.08,
-        "ok": false
-      },
-      {
-        "id": "rightSide",
-        "group": "sidePair",
-        "active": false,
-        "x": 0.833,
-        "y": 0.301,
-        "contrast": 1.07,
-        "ok": false
-      },
-      {
-        "id": "leftFoot",
-        "group": "foot",
-        "active": true,
-        "x": 0.451,
-        "y": 0.701,
-        "contrast": 4.44,
-        "ok": true
-      },
-      {
-        "id": "rightFoot",
-        "group": "foot",
-        "active": true,
-        "x": 0.558,
-        "y": 0.701,
-        "contrast": 4.44,
-        "ok": true
-      },
-      {
-        "id": "lowCenter",
-        "group": "low",
-        "active": false,
-        "x": 0.521,
-        "y": 0.728,
-        "contrast": 4.43,
-        "ok": true
-      },
-      {
-        "id": "highCenter",
-        "group": "high",
-        "active": false,
-        "x": 0.521,
-        "y": 0.25,
-        "contrast": 1.04,
-        "ok": false
-      }
-    ],
-    "rect": {
-      "x": 0,
-      "y": 59,
-      "width": 540,
-      "height": 1008
-    }
-  },
-  {
-    "id": "changbai",
-    "fullName": "长白山雪原·隆冬",
-    "bgColor": "#6366f1",
+    "backdrop": "procedural",
+    "backdropImg": null,
     "meanSat": 0.553,
     "meanLum": 0.246,
     "single": {
@@ -1071,9 +968,132 @@
     }
   },
   {
+    "id": "changbai",
+    "fullName": "长白山雪原·隆冬",
+    "bgColor": "#6366f1",
+    "backdrop": "procedural",
+    "backdropImg": null,
+    "meanSat": 0.553,
+    "meanLum": 0.246,
+    "single": {
+      "p10": 1.06,
+      "median": 3.45,
+      "below3": 42.6
+    },
+    "dual": {
+      "p10": 3.64,
+      "median": 4.89,
+      "below3": 0
+    },
+    "red": {
+      "median": 2.35,
+      "below3": 87.4
+    },
+    "points": [
+      {
+        "id": "leftUpper",
+        "group": "leftUpper",
+        "active": false,
+        "x": 0.357,
+        "y": 0.281,
+        "contrast": 1.06,
+        "ok": false
+      },
+      {
+        "id": "rightUpper",
+        "group": "rightUpper",
+        "active": false,
+        "x": 0.647,
+        "y": 0.246,
+        "contrast": 1.07,
+        "ok": false
+      },
+      {
+        "id": "bothLeftUp",
+        "group": "bothUpper",
+        "active": false,
+        "x": 0.357,
+        "y": 0.221,
+        "contrast": 1.14,
+        "ok": false
+      },
+      {
+        "id": "bothRightUp",
+        "group": "bothUpper",
+        "active": false,
+        "x": 0.607,
+        "y": 0.211,
+        "contrast": 1.12,
+        "ok": false
+      },
+      {
+        "id": "leftSide",
+        "group": "sidePair",
+        "active": false,
+        "x": 0.208,
+        "y": 0.301,
+        "contrast": 1.08,
+        "ok": false
+      },
+      {
+        "id": "rightSide",
+        "group": "sidePair",
+        "active": false,
+        "x": 0.833,
+        "y": 0.301,
+        "contrast": 1.07,
+        "ok": false
+      },
+      {
+        "id": "leftFoot",
+        "group": "foot",
+        "active": true,
+        "x": 0.451,
+        "y": 0.701,
+        "contrast": 4.44,
+        "ok": true
+      },
+      {
+        "id": "rightFoot",
+        "group": "foot",
+        "active": true,
+        "x": 0.558,
+        "y": 0.701,
+        "contrast": 4.44,
+        "ok": true
+      },
+      {
+        "id": "lowCenter",
+        "group": "low",
+        "active": false,
+        "x": 0.521,
+        "y": 0.728,
+        "contrast": 4.43,
+        "ok": true
+      },
+      {
+        "id": "highCenter",
+        "group": "high",
+        "active": false,
+        "x": 0.521,
+        "y": 0.25,
+        "contrast": 1.04,
+        "ok": false
+      }
+    ],
+    "rect": {
+      "x": 0,
+      "y": 59,
+      "width": 540,
+      "height": 1008
+    }
+  },
+  {
     "id": "sichuan",
     "fullName": "四川盆地·阴雨",
     "bgColor": "#7c3aed",
+    "backdrop": "procedural",
+    "backdropImg": null,
     "meanSat": 0.553,
     "meanLum": 0.246,
     "single": {
@@ -1095,7 +1115,7 @@
         "id": "leftUpper",
         "group": "leftUpper",
         "active": false,
-        "x": 0.356,
+        "x": 0.357,
         "y": 0.281,
         "contrast": 1.06,
         "ok": false
@@ -1104,7 +1124,7 @@
         "id": "rightUpper",
         "group": "rightUpper",
         "active": false,
-        "x": 0.646,
+        "x": 0.647,
         "y": 0.246,
         "contrast": 1.07,
         "ok": false
@@ -1113,7 +1133,7 @@
         "id": "bothLeftUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.356,
+        "x": 0.357,
         "y": 0.221,
         "contrast": 1.14,
         "ok": false
@@ -1122,7 +1142,7 @@
         "id": "bothRightUp",
         "group": "bothUpper",
         "active": false,
-        "x": 0.606,
+        "x": 0.607,
         "y": 0.211,
         "contrast": 1.12,
         "ok": false

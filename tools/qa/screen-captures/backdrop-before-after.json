@@ -1,0 +1,172 @@
+[
+  {
+    "id": "hainan",
+    "fullName": "海南椰林·仲夏",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 42.7,
+      "redBelow3": 88.3,
+      "foot": 4.44,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 56.1,
+      "redBelow3": 57.5,
+      "foot": 8.81,
+      "air": 1.2
+    }
+  },
+  {
+    "id": "donghai",
+    "fullName": "东海沿岸·春晓",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 50,
+      "redBelow3": 93.8,
+      "foot": 4.26,
+      "air": 1.24
+    },
+    "after": {
+      "bgBelow3": 54.7,
+      "redBelow3": 57.4,
+      "foot": 8.82,
+      "air": 1.13
+    }
+  },
+  {
+    "id": "jiangnan",
+    "fullName": "江南水乡·烟雨",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 44,
+      "redBelow3": 91.4,
+      "foot": 3.53,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 54.9,
+      "redBelow3": 57.4,
+      "foot": 8.93,
+      "air": 1.32
+    }
+  },
+  {
+    "id": "guilin",
+    "fullName": "桂林山水·清秋",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 88,
+      "redBelow3": 96.9,
+      "foot": 2.19,
+      "air": 1.55
+    },
+    "after": {
+      "bgBelow3": 56.8,
+      "redBelow3": 57.3,
+      "foot": 8.97,
+      "air": 1.31
+    }
+  },
+  {
+    "id": "huabei",
+    "fullName": "华北平原·秋收",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 75.6,
+      "redBelow3": 94.2,
+      "foot": 3.17,
+      "air": 1.52
+    },
+    "after": {
+      "bgBelow3": 56.6,
+      "redBelow3": 57.4,
+      "foot": 8.98,
+      "air": 1.35
+    }
+  },
+  {
+    "id": "xibei",
+    "fullName": "西北沙漠·炎夏",
+    "backdrop": "bitmap",
+    "before": {
+      "bgBelow3": 49.2,
+      "redBelow3": 93.9,
+      "foot": 3.26,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 56.4,
+      "redBelow3": 57.4,
+      "foot": 8.96,
+      "air": 1.29
+    }
+  },
+  {
+    "id": "neimenggu",
+    "fullName": "内蒙古草原·盛夏",
+    "backdrop": "procedural",
+    "before": {
+      "bgBelow3": 42.7,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 42.7,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    }
+  },
+  {
+    "id": "qingzang",
+    "fullName": "青藏高原·寒霜",
+    "backdrop": "procedural",
+    "before": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    }
+  },
+  {
+    "id": "changbai",
+    "fullName": "长白山雪原·隆冬",
+    "backdrop": "procedural",
+    "before": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.4,
+      "foot": 4.44,
+      "air": 1.08
+    }
+  },
+  {
+    "id": "sichuan",
+    "fullName": "四川盆地·阴雨",
+    "backdrop": "procedural",
+    "before": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.3,
+      "foot": 4.44,
+      "air": 1.08
+    },
+    "after": {
+      "bgBelow3": 42.6,
+      "redBelow3": 87.3,
+      "foot": 4.44,
+      "air": 1.08
+    }
+  }
+]
