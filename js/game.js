@@ -772,14 +772,18 @@ triggerJump() {
       ctx.beginPath(); ctx.moveTo(0, h - 60); ctx.lineTo(w, h - 60); ctx.stroke();
     }
 
-    /** 角色绘制：GLB 加载期用 3D 占位图 → 2D 立绘（透明 PNG + 骨架/动作驱动）→ 回退 2D 小人 */
+    /** 角色绘制：GLB 模式只用 3D 占位图（绝不闪 2D 立绘）→ 非 GLB 模式用 2D 立绘 → 回退 2D 小人 */
     _drawCharacter(w, h) {
-      // GLB 空窗期（useGLBAvatar 且模型未就绪）优先画 3D 占位图，外观与就绪后 3D 角色一致
-      const glbLoading = !!(MF.useGLBAvatar && MF.GLBAvatar && !MF.GLBAvatar._ready);
-      const ph = glbLoading ? this._avatar3dImgs[this._avatarGender] : null;
-      const img = ph || this._avatarImgs[this._avatarGender];
-      if ((!this._avatarReady && !ph) || !img) {
-        // 回退：原 2D 卡通小人
+      // ★ GLB 模式（含未就绪 / 已就绪但 3D 层被隐藏）一律不画 avatar-*.png 2D 立绘，
+      //   只画与 3D 外观一致的占位图 avatar-3d-*.png；占位图未就绪则留空，绝不闪 2D 形象。
+      //   9ff5493 起产品意图即「GLB 空窗期用 3D 占位图替换 2D 立绘闪现」，
+      //   原条件只判 !_ready，漏掉了 ready 但 _visible=false 的情况。
+      const glbMode = !!(MF.useGLBAvatar && MF.GLBAvatar);
+      const ph = glbMode ? this._avatar3dImgs[this._avatarGender] : null;
+      const img = glbMode ? ph : this._avatarImgs[this._avatarGender];
+      if (glbMode ? !img : (!this._avatarReady || !img)) {
+        if (glbMode) return;   // 占位图尚未加载完：宁可留空，也不闪 2D 立绘/小人
+        // 非 GLB 回退：原 2D 卡通小人
         const pose = this._activeAction || this._charPose;
         this._charFrame += 1;
         if (MF.Scenes && MF.Scenes.drawCharacter) {
