@@ -575,150 +575,6 @@
       this._bursts = this._bursts.filter(b => this._now - b.t < 0.5);
     },
 
-    // ===== 浮空暖金能量晶体（纯 Canvas 2D 矢量绘制，无外部图片依赖）=====
-    // 四层结构：① 判定边界（暗晕+呼吸虚线） ② 八面体菱形晶体 ③ 十字星芒+环绕微光
-    //          ④ 命中/读秒充能态强化。所有几何仅由 (x,y,rx,ry) 与时间 t 推导，
-    //             不触碰任何判定半径、锚点或碰撞算法。
-
-    _drawSenseBoundary(ctx, rx, ry, t, hot, cooldownRatio) {
-      // 第一层 1：柔和径向暗晕（覆盖完整 (rx, ry) 判定区）
-      ctx.save();
-      ctx.translate(0, 0);
-      ctx.scale(Math.max(rx, 1), Math.max(ry, 1));
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, 'rgba(251,191,36,0.22)');
-      g.addColorStop(1, 'rgba(251,191,36,0.0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-
-      // 第一层 2：外围感应虚线环（1.5px 淡金虚线，相位缓慢流动）
-      ctx.save();
-      ctx.lineWidth = hot ? 2.5 : 1.5;
-      ctx.setLineDash(hot ? [] : [8, 6]);
-      ctx.lineDashOffset = -t * 18;
-      ctx.strokeStyle = hot ? 'rgba(254,240,138,0.95)' : 'rgba(253,224,71,0.55)';
-      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]);
-
-      // 第四层 3：激活态向外扩散的金色能量波纹
-      if (hot) {
-        const p = (t * 1.2) % 1;
-        ctx.globalAlpha = (1 - p) * 0.75;
-        ctx.strokeStyle = '#FDE047';
-        ctx.lineWidth = 2.5 * (1 - p) + 0.5;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * (1 + 0.35 * p), ry * (1 + 0.35 * p), 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
-      // 冷却读秒弧（保留信息，换暖金色）
-      if (cooldownRatio > 0) {
-        ctx.strokeStyle = 'rgba(253,224,71,0.9)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cooldownRatio);
-        ctx.stroke();
-      }
-      ctx.restore();
-    },
-
-    _drawCrystalGem(ctx, R, t, hot) {
-      // 第二层 2：八面体菱形宝石（上尖/下尖/左宽/右宽，四切面折光）
-      const cw = R * 0.86, ch = R * 1.12;
-      const faces = hot
-        ? ['#FFFFFF', '#FEF08A', '#FDE047', '#FBBF24']
-        : ['#FEF08A', '#FBBF24', '#F59E0B', '#D97706'];
-      const quads = [
-        [0, -ch, -cw, 0, 0, 0],   // 左上（受光）
-        [0, -ch, cw, 0, 0, 0],    // 右上（次亮）
-        [0, 0, -cw, 0, 0, ch],    // 左下（过渡）
-        [0, 0, cw, 0, 0, ch],     // 右下（背光）
-      ];
-      quads.forEach((q, i) => {
-        ctx.fillStyle = faces[i];
-        ctx.beginPath();
-        ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); ctx.lineTo(q[4], q[5]);
-        ctx.closePath(); ctx.fill();
-      });
-      // 深琥珀褐色外描边锚点（亮雪地/黄沙漠上保住轮廓）
-      ctx.strokeStyle = 'rgba(120,53,15,0.85)';
-      ctx.lineWidth = 3;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, -ch); ctx.lineTo(cw, 0); ctx.lineTo(0, ch); ctx.lineTo(-cw, 0);
-      ctx.closePath(); ctx.stroke();
-      // 垂直中心高光棱线
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(0, -ch * 0.92); ctx.lineTo(0, ch * 0.92); ctx.stroke();
-      return { cw, ch };
-    },
-
-    _drawSparkle(ctx, R, blur) {
-      // 第三层 1：纯白四芒星高光 + 强暖金外发光
-      const inner = R * 0.22;
-      ctx.save();
-      ctx.shadowColor = 'rgba(251,191,36,0.95)';
-      ctx.shadowBlur = blur;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.moveTo(0, -R);
-      ctx.quadraticCurveTo(inner * 0.4, -inner * 0.4, R, 0);
-      ctx.quadraticCurveTo(inner * 0.4, inner * 0.4, 0, R);
-      ctx.quadraticCurveTo(-inner * 0.4, inner * 0.4, -R, 0);
-      ctx.quadraticCurveTo(-inner * 0.4, -inner * 0.4, 0, -R);
-      ctx.closePath(); ctx.fill();
-      ctx.restore();
-    },
-
-    _drawOrbitSparks(ctx, R, t, hot) {
-      // 第三层 2：3~4 颗沿轨道公转的金色微光粒子（纯白内芯 + 金色外发光）
-      const orbit = R * 1.35;
-      const speed = hot ? 2.4 : 1.2;
-      ctx.save();
-      ctx.shadowColor = 'rgba(251,191,36,0.95)';
-      ctx.shadowBlur = 8;
-      for (let i = 0; i < 4; i++) {
-        const a = t * speed + i * Math.PI / 2;
-        const px = Math.cos(a) * orbit, py = Math.sin(a) * orbit * 0.72;
-        const r = 2 + (i % 2) * 0.8;
-        ctx.fillStyle = '#FBBF24';
-        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath(); ctx.arc(px, py, r * 0.5, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 8;
-      }
-      ctx.restore();
-    },
-
-    _drawEnergyCrystal(ctx, x, y, rx, ry, t, opt) {
-      const hot = !!(opt && opt.hot);
-      const dim = !!(opt && opt.dim);
-      const cooldownRatio = (opt && opt.cooldownRatio) || 0;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.globalAlpha = dim ? 0.36 : 1;
-
-      // 第一层：判定边界指示（完整 rx, ry）
-      this._drawSenseBoundary(ctx, rx, ry, t, hot, cooldownRatio);
-
-      // 第二层：核心悬浮暖金八面体晶体
-      const crystalR = clamp(Math.min(rx, ry) * 0.42, 18, 36);
-      const cy = Math.sin(t * (hot ? 7 : 3.5)) * 4;   // 上下悬浮呼吸（激活态 2×）
-      ctx.save();
-      ctx.translate(0, cy);
-      this._drawCrystalGem(ctx, crystalR, t, hot);
-
-      // 第三层：十字星芒 + 环绕微光粒子
-      const twinkle = 0.78 + 0.28 * Math.sin(t * (hot ? 14 : 6) + 1.1);
-      this._drawSparkle(ctx, crystalR * 0.48 * twinkle, hot ? 24 : 18);
-      this._drawOrbitSparks(ctx, crystalR, t, hot);
-      ctx.restore();
-      ctx.restore();
-    },
-
     /** 绘制到独立 reward-canvas，层级高于 3D 角色 */
     draw(canvas, w, h) {
       if (!canvas) return;
@@ -777,8 +633,6 @@
         || null;
       if (!lm) return;
 
-      const t = (typeof performance !== 'undefined' && performance.now)
-        ? performance.now() * 0.001 : Date.now() * 0.001;
       const group = GROUPS[this._activeGroup];
       POINTS.forEach(p => {
         const isActive = group.required.indexOf(p.id) >= 0;
@@ -788,27 +642,31 @@
         const sc = pos.s || 1;
         const rx = p.rx * w * sc, ry = p.ry * h * sc;
         const s = this._state[p.id];
-        const hot = isActive && (!s.armed || s.inside);
-        let cooldownRatio = 0;
-        if (isActive && !s.armed && s.cooldownUntil > this._now) {
-          const total = this._cooldownFor(this._activeGroup, this._activeAction);
-          cooldownRatio = clamp((s.cooldownUntil - this._now) / total, 0, 1);
-        }
-        this._drawEnergyCrystal(ctx, x, y, rx, ry, t, {
-          hot, dim: !isActive, cooldownRatio,
-        });
+        ctx.save();
+        ctx.translate(x, y);
         if (isActive) {
-          ctx.save();
-          ctx.font = '600 12px system-ui';
+          const ready = s.armed;
+          ctx.strokeStyle = ready ? 'rgba(34,211,238,0.95)' : 'rgba(148,163,184,0.45)';
+          ctx.lineWidth = ready ? 3 : 1.5;
+          ctx.fillStyle = ready ? 'rgba(34,211,238,0.18)' : 'rgba(148,163,184,0.08)';
+          ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          if (!ready && s.cooldownUntil > this._now) {
+            const total = this._cooldownFor(this._activeGroup, this._activeAction);
+            const ratio = clamp((s.cooldownUntil - this._now) / total, 0, 1);
+            ctx.strokeStyle = 'rgba(251,191,36,0.9)';
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio); ctx.stroke();
+          }
+          ctx.fillStyle = ready ? '#e0f2fe' : '#94a3b8';
+          ctx.font = '12px system-ui';
           ctx.textAlign = 'center';
-          ctx.lineWidth = 3;
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = 'rgba(3,7,18,0.85)';
-          ctx.strokeText(p.label, x, y - ry - 9);
-          ctx.fillStyle = hot ? '#FFFBEB' : '#FEF08A';
-          ctx.fillText(p.label, x, y - ry - 9);
-          ctx.restore();
+          ctx.fillText(p.label, 0, -ry - 8);
+        } else {
+          ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.ellipse(0, 0, rx * 0.8, ry * 0.8, 0, 0, Math.PI * 2); ctx.stroke();
         }
+        ctx.restore();
       });
 
       this._bursts.forEach(b => {
