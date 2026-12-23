@@ -186,6 +186,9 @@ const GLBAvatar = {
   // 根节点跟随与 bind 姿态对齐（见 updateFromPose）
   _baseModelPos: null, _rootRef: null, _rootSmooth: null, _armOffset: null, _lastHipRaw: null,
   _rootCalm: 0,
+  // ★ 下蹲腿部 IK（2026-12-24）：站立时缓存脚踝世界位置与腿长，下蹲时脚钉地、膝朝前弯，
+  //   防止纯方向驱动把「真人折叠的大腿」拉长到模型原长 → 膝横向外展跨中线、脚穿地。
+  _legRest: null,
   // 游戏层垂直偏移（跳跃/下蹲整体上下平移），见 setVerticalOffset
   _verticalOffset: 0,
   // 骨骼旋转平滑：3D 渲染用 MediaPipe 原始关键点（未 EMA 平滑），逐帧抖动会
@@ -1406,6 +1409,7 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       this._refreshGenderLook();
       // 缩放变化会改变肩关节世界坐标，重算固定对齐偏移。
       this._rootRef = null; this._rootSmooth = null; this._lastHipRaw = null; this._rootCalm = 0;
+      this._legRest = null;
       this._boneSmoothQ = {};
       this._lmSmooth = null; this._boneDir = {};
       this._armOffset = this._calcBindOffset();
@@ -1467,6 +1471,7 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     });
     // 根节点与对齐基准一并复位，下一次 updateFromPose 重新标定。
     this._rootRef = null; this._rootSmooth = null; this._lastHipRaw = null; this._rootCalm = 0;
+    this._legRest = null;
     this._boneSmoothQ = {};   // 骨骼平滑缓存一并清空，重置后首帧直接落位
     this._lmSmooth = null; this._boneDir = {};  // 输入平滑 + 方向死区状态一并清空
     if (this._baseModelPos) this._model.position.copy(this._baseModelPos);
@@ -1519,9 +1524,84 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     return lsW.clone().sub(canonLS).add(rsW.clone().sub(canonRS)).multiplyScalar(0.5);
   },
 
+  /** 站立稳定帧缓存双脚踝世界位置、腿长与脚掌朝向（下蹲 IK 的地面锚） */
+  _cacheLegRest() {
+    const b = this._bones;
+    if (!b) return;
+    this._model.updateMatrixWorld(true);
+    const wp = (n) => b[n] ? b[n].getWorldPosition(new THREE.Vector3()) : null;
+    const rest = {};
+    for (const s of ['Left', 'Right']) {
+      const H = wp('mixamorig' + s + 'UpLeg');
+      const K = wp('mixamorig' + s + 'Leg');
+      const A = wp('mixamorig' + s + 'Foot');
+      const fb = b['mixamorig' + s + 'Foot'];
+      if (!H || !K || !A || !fb) return;
+      rest[s] = {
+        ankle: A.clone(),
+        L1: H.distanceTo(K),
+        L2: K.distanceTo(A),
+        footQuat: fb.getWorldQuaternion(new THREE.Quaternion()),
+      };
+    }
+    this._legRest = rest;
+  },
+
+  /**
+   * 下蹲两骨 IK：脚踝钉在站立基准，膝朝模型前方(+Z，朝向相机)弯曲。
+   * 纯方向驱动会把「真人折叠变短的大腿」拉长到模型原长，导致膝横向外展跨中线、
+   * 踝下沉穿地；本方法在髋明显下降时接管腿部方向，实现「双脚不动、上身下移」。
+   */
+  _legIKDir(side) {
+    const rest = this._legRest && this._legRest[side];
+    const H = this._bones['mixamorig' + side + 'UpLeg'];
+    if (!rest || !H) return null;
+    const hw = H.getWorldPosition(new THREE.Vector3());
+    // 脚底锚定：只随根水平平移，不随根 y 升降（脚钉地）
+    const A = rest.ankle.clone();
+    if (this._rootRef && this._rootRef.modelPos) {
+      A.x += this._model.position.x - this._rootRef.modelPos.x;
+    }
+    const L1 = rest.L1, L2 = rest.L2;
+    const v = A.clone().sub(hw);
+    const dRaw = v.length();
+    if (dRaw < 1e-4) return null;
+    const d = THREE.MathUtils.clamp(dRaw, Math.abs(L1 - L2) + 0.02, L1 + L2 - 0.02);
+    const u = v.divideScalar(dRaw);
+    // 弯曲平面：以侧向(±X)为主、前方(+Z)为辅 —— 真人下蹲是膝向两侧外展的马步，
+    // 若几乎纯朝 +Z，正面透视会把屈膝压扁、看起来仍像站立。略带前向避免膝盖反折。
+    const sideSign = side === 'Left' ? 1 : -1;
+    const poleRaw = new THREE.Vector3(sideSign * 0.55, 0, 0.85);
+    const pole = poleRaw.clone().addScaledVector(u, -poleRaw.dot(u));
+    if (pole.lengthSq() < 1e-4) pole.set(0, 1, 0).addScaledVector(u, -u.y);
+    pole.normalize();
+    const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+    const K = hw.clone().addScaledVector(u, a).addScaledVector(pole, h);
+    return {
+      thigh: K.clone().sub(hw).normalize(),
+      shin: A.clone().sub(K).normalize(),
+    };
+  },
+
   /** 骨架重定向：先对齐坐标系与根节点，再逐骨骼把 bind 方向旋到目标方向 */
   updateFromPose(lm) {
     if (!this._ready || !lm || lm.length < 29) return;
+    // ★ 2026-12-24 坏帧拦截 + 历史污染自愈：
+    //   NaN 坐标一旦进入 _lmSmooth / _rootSmooth / model.position，会让整个 3D 角色
+    //   从画面消失（WebGL 仍在渲染，但矩阵全为 NaN）。此处直接丢弃坏帧；
+    //   若历史状态已被污染（例如 reload 前遗留），自动 reset 复位后重新标定。
+    for (let i = 0; i < lm.length; i++) {
+      const q = lm[i];
+      if (q && (!Number.isFinite(q.x) || !Number.isFinite(q.y) ||
+                (q.z !== undefined && !Number.isFinite(q.z)))) return;
+    }
+    const mp = this._model && this._model.position;
+    const rs = this._rootSmooth;
+    if ((rs && (!Number.isFinite(rs.x) || !Number.isFinite(rs.y) || !Number.isFinite(rs.z))) ||
+        (mp && (!Number.isFinite(mp.x) || !Number.isFinite(mp.y) || !Number.isFinite(mp.z)))) {
+      this.reset();
+    }
     // 体感接管：标记 pose 活跃并暂停待机 mixer（避免同帧抢写骨骼）；
     // pose 停止超过 idleDelay 后由渲染循环恢复 mixer（见 _startLoop tick）。
     if (this._mixer) {
@@ -1582,6 +1662,7 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
             modelPos: (this._baseModelPos || this._model.position).clone(),
           };
           this._rootSmooth = this._rootRef.modelPos.clone();
+          this._cacheLegRest();
         }
       } else if (!this._rootRef && jumped) {
         this._rootCalm = 0;
@@ -1641,7 +1722,22 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     }
 
     // ③ 旋转重定向：bind 方向旋到目标方向。
-    //    保留方向驱动，不用 IK —— IK 会把上臂转角过大、肩甲被顶高。
+    //    上肢保留方向驱动（IK 会把上臂转角过大、肩甲被顶高）；
+    //    下肢下蹲时叠加脚底锚定两骨 IK，修复膝跨中线/脚穿地（见 _legIKDir）。
+    //    仅当真人髋明显下降时启用，走/跑/跳跃 w=0，保持原方向驱动零回归。
+    let legIK = 0;
+    if (this._legRest && this._rootRef && hip) {
+      const down = this._rootRef.hip.y - hip.y;
+      const w = THREE.MathUtils.clamp((down - 0.06) / 0.14, 0, 1);
+      this._legIKWeight = (this._legIKWeight || 0) + (w - (this._legIKWeight || 0)) * 0.45;
+      legIK = this._legIKWeight;
+    } else {
+      this._legIKWeight = 0;
+    }
+    const LEG_IK_BONES = {
+      mixamorigLeftUpLeg: ['Left', 'thigh'], mixamorigLeftLeg: ['Left', 'shin'],
+      mixamorigRightUpLeg: ['Right', 'thigh'], mixamorigRightLeg: ['Right', 'shin'],
+    };
     this._boneOrder.forEach(name => {
       const map = BONE_MAP[name];
       const bone = this._bones[name];
@@ -1653,6 +1749,11 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       const dir = e.clone().sub(s);
       if (dir.lengthSq() < 1e-8) return;
       dir.normalize();
+      const ikSpec = legIK > 0.01 ? LEG_IK_BONES[name] : null;
+      if (ikSpec) {
+        const ik = this._legIKDir(ikSpec[0]);
+        if (ik) dir.lerp(ik[ikSpec[1]], legIK).normalize();
+      }
       // 🔧 方向死区：与上一帧方向夹角小于阈值时视为静止噪声，沿用上一帧方向，
       //    彻底消除「真人不动、骨骼仍随 landmark 微抖乱转」。真人大动作不会被锁住。
       const isArm = name.indexOf('Arm') >= 0;
@@ -1688,6 +1789,19 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
       this._boneSmoothQ[name] = bone.quaternion.clone();
       bone.updateMatrixWorld(true);
     });
+
+    // ③.6 脚掌贴地：下蹲时锁脚骨世界朝向 = 站立基准，避免脚尖随小腿前倾翘起
+    if (legIK > 0.01 && this._legRest) {
+      for (const s of ['Left', 'Right']) {
+        const fb = this._bones['mixamorig' + s + 'Foot'];
+        const fr = this._legRest[s];
+        if (!fb || !fr || !fb.parent) continue;
+        const parentQ = fb.parent.getWorldQuaternion(new THREE.Quaternion());
+        const localRest = parentQ.invert().multiply(fr.footQuat);
+        fb.quaternion.slerp(localRest, legIK);
+        fb.updateMatrixWorld(true);
+      }
+    }
   },
 
   /**

@@ -128,8 +128,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('下蹲时上身(头)明显下沉', headDrop > 0.15, '头Δy=-' + headDrop.toFixed(4));
 
   // 4) ground 锚固定：低点位置固定，下蹲时髋【靠近】低点（距离缩短，可命中）
-  //    低点 = base.y + dy(-0.094)（见 reward-points.js lowCenter）
-  const lowY = Q.baseY - 0.094;
+  //    低点 = base.y + dy(-0.145)（见 reward-points.js lowCenter）
+  const lowY = Q.baseY - 0.145;
   const standD = Math.abs(S.hipJointY - lowY);
   const squatD = Math.abs(Q.hipJointY - lowY);
   console.log('判定: baseY stand=' + S.baseY + ' squat=' + Q.baseY + ' | 低点y=' + lowY.toFixed(4)

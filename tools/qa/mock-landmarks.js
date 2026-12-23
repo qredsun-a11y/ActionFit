@@ -517,7 +517,7 @@
     { id: 'rightSide',   group: 'sidePair',   anchor: 'torso', joint: 16, dx:  0.185, dy: -0.054, rx: 0.070, ry: 0.060, label: '右侧点' },
     { id: 'leftFoot',    group: 'foot',       anchor: 'torso', joint: 27, dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
     { id: 'rightFoot',   group: 'foot',       anchor: 'torso', joint: 28, dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
-    { id: 'lowCenter',   group: 'low',        anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.094, rx: 0.075, ry: 0.070, label: '低点' },
+    { id: 'lowCenter',   group: 'low',        anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.145, rx: 0.075, ry: 0.075, label: '低点' },
     { id: 'highCenter',  group: 'high',       anchor: 'ground', joint: 0, dx: 0, dy: -0.572, rx: 0.075, ry: 0.060, label: '高点' },
   ];
 

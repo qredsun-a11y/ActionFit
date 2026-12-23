@@ -391,9 +391,13 @@
       const list = result && (result.landmarks || result.poseLandmarks);
       if (!list || !list.length) { this.lastPeopleCount = 0; return; }
       this.lastPeopleCount = list.length;
+      // ★ 2026-12-24 坏帧拦截：NaN 坐标会永久污染 EMA 平滑、布局尺子与 3D 根节点
       const people = list.map(pose => pose.map(p => ({
-        x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility,
-      })));
+        x: 1 - p.x, y: p.y,
+        z: Number.isFinite(p.z) ? p.z : 0,
+        visibility: Number.isFinite(p.visibility) ? p.visibility : 0,
+      }))).filter(pose => pose.every(p => Number.isFinite(p.x) && Number.isFinite(p.y)));
+      if (!people.length) return;
       let chosen;
       if (this._playerLock && MF.usePlayerLock) chosen = this._playerLock.pick(people);
       else chosen = people[0];

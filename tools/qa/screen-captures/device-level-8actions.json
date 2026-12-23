@@ -1,0 +1,26 @@
+{
+  "version": "20261224d",
+  "mode": "human-full-level",
+  "level": "neimenggu",
+  "final": {
+    "state": "result",
+    "score": 0,
+    "hits": 0,
+    "level": "neimenggu",
+    "totalDuration": 90,
+    "resultText": "\n      ✦ 第 7 站 · 已完成\n      \n      \n        🐎\n        内蒙古草原 · 盛夏\n        内蒙古大草原一望无际、策马扬鞭。夏季星空璀璨、草绿如毯，属温带大陆性气候，干燥多风。\n      \n\n      💪 继续加油！\n      ☆☆☆\n      0\n      本 站 得 分\n      有效动作 0/127 段完成率 0% · 用时 563s\n\n      \n        🔁 再来一次\n        ➡️ 前往 🏔️ 青藏高原\n        🗺️ 返回地图\n        🏠 返回首页\n      \n    "
+  },
+  "totalDuration": 90,
+  "human": 0,
+  "insideZoneRatio": 0,
+  "onlyActive": false,
+  "drawFrames": 0,
+  "mismatch": 0,
+  "actionsCovered": [],
+  "actionCount": 0,
+  "hitsByAction": {},
+  "totalHits": 0,
+  "segHistory": [],
+  "hits": [],
+  "perAction": {}
+}

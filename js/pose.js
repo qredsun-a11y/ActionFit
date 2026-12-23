@@ -665,9 +665,23 @@
         //   曾经把「画面里没人」误判成「onResults 不触发」，绕了很大一圈。
         return;
       }
+      // ★ 2026-12-24 坏帧拦截：MediaPipe 偶发吐出 NaN/Infinity 坐标。
+      //   一旦喂进 EMA 平滑，NaN 会永久污染后续所有帧；再扩散到 lockLayout 尺子
+      //   与 3D 根节点，表现为奖励点消失、活动区恒判"外"、3D 角色凭空不见。
+      //   与「无 poseLandmarks」同语义：丢弃本帧，保留上一帧有效骨架。
+      const raw = results.poseLandmarks;
+      let badFrame = false;
+      for (let i = 0; i < raw.length; i++) {
+        const p = raw[i];
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+            (p.z !== undefined && !Number.isFinite(p.z))) { badFrame = true; break; }
+      }
+      if (badFrame) return;
       // 镜像 x 坐标，让用户左右直觉一致
-      const mirrored = results.poseLandmarks.map(p => ({
-        x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility,
+      const mirrored = raw.map(p => ({
+        x: 1 - p.x, y: p.y,
+        z: Number.isFinite(p.z) ? p.z : 0,
+        visibility: Number.isFinite(p.visibility) ? p.visibility : 0,
       }));
       // A 兜底：主角锁定闸门。判定为换人/非主角时丢弃该帧，不喂给识别器。
       if (MF.usePlayerLock && MF.PlayerLock) {

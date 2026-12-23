@@ -30,6 +30,7 @@ const GEO = {
   RW:   { x: 0.581, y: 0.391 },
   LH:   { x: 0.458, y: 0.521 },
   RH:   { x: 0.542, y: 0.521 },
+  hipMid: { x: 0.500, y: 0.521 },   // 与 reward-points.js _joint('hipMid') 同源
   LK:   { x: 0.429, y: 0.624 },
   RK:   { x: 0.584, y: 0.633 },
   LA:   { x: 0.509, y: 0.715 },
@@ -60,7 +61,7 @@ const POINTS = [
   { id: 'leftFoot',   anchor: 'torso',  joint: 'LA',   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055 },
   { id: 'rightFoot',  anchor: 'torso',  joint: 'RA',   dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055 },
   // 下蹲：髋下降 0.14 后的位置（锚地面）
-  { id: 'lowCenter',  anchor: 'ground', joint: 'LH',   dx:  0,     dy: -0.094, rx: 0.075, ry: 0.070 },
+  { id: 'lowCenter',  anchor: 'ground', joint: 'hipMid', dx: 0,    dy: -0.145, rx: 0.075, ry: 0.075 },
   // 跳起：鼻尖上升 0.13 后的位置（锚地面）
   { id: 'highCenter', anchor: 'ground', joint: 'NOSE', dx:  0,     dy: -0.572, rx: 0.075, ry: 0.060 },
 ];

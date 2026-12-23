@@ -21,6 +21,9 @@
     LH: 23, RH: 24, LK: 25, RK: 26, LA: 27, RA: 28,
   };
 
+  /** ★ 2026-12-24 有限坐标校验：MediaPipe 偶发 NaN/Infinity 帧，禁止污染布局与判定 */
+  const finitePt = p => (p && Number.isFinite(p.x) && Number.isFinite(p.y)) ? p : null;
+
   // ★ 点位偏移的参考体型（tools/qa/verify-point-layout.cjs 的 GEO，torsoH≈0.133）。
   //   真人体型/站距会变，dx/dy/rx/ry 必须按 torsoH 等比缩放，否则固定屏幕偏移
   //   只在单一距离成立（2026-12-21 真机：torsoH=0.221 时 5/8 动作够不到点）。
@@ -109,10 +112,15 @@
     { id: 'leftFoot',   group: 'foot',       anchor: 'torso', joint: J.LA,   dx: -0.050, dy:  0.192, rx: 0.030, ry: 0.055, label: '左脚点' },
     { id: 'rightFoot',  group: 'foot',       anchor: 'torso', joint: J.RA,   dx:  0.016, dy:  0.192, rx: 0.030, ry: 0.055, label: '右脚点' },
 
-    // ── 下蹲类：髋下降 0.14 后的位置。锚「地面」→ 脚不动、髋下沉才够得到 ──
+    // ── 下蹲类：锚「地面」→ 脚不动、髋下沉才够得到 ──
     // ★ ry 0.055→0.070（2026-12-21 二修）：真人下蹲实测产品口径 minDist=1.17 差一点够不到，
     //   放宽到 0.070 后下蹲 0.92 命中、站立 2.87 仍不误触（真机数据核算，安全边界充足）。
-    { id: 'lowCenter',  group: 'low',        anchor: 'ground', joint: 'hipMid', dx: 0,   dy: -0.094, rx: 0.075, ry: 0.070, label: '低点' },
+    // ★ 2026-12-24 三修（真人下蹲截图）：下蹲时 3D 模型脚底已贴地不动（相对站立基准仅差 0.0035），
+    //   但旧低点画在真人髋最低处（ground-0.094=0.726），比下蹲模型髋(0.5365)低 0.19 屏高，
+    //   罗盘落在两脚之间而非髋部 → 视觉脱节。上移到 dy=-0.145（y=0.675）、ry 0.070→0.075：
+    //   真人下蹲 hip≈0.714~0.738 距中心 0.52~0.84 仍命中；站立 hip=0.52 距中心 2.07 不误触；
+    //   离线多档布局校验站立/下蹲分离度 1.22 / 0.74（留足防误触余量）。
+    { id: 'lowCenter',  group: 'low',        anchor: 'ground', joint: 'hipMid', dx: 0,   dy: -0.145, rx: 0.075, ry: 0.075, label: '低点' },
 
     // ── 跳跃类：鼻尖上升 0.13 后的位置（头顶上方）。锚「地面」→ 跳起才够得到 ──
     { id: 'highCenter', group: 'high',       anchor: 'ground', joint: J.NOSE, dx: 0,   dy: -0.572, rx: 0.075, ry: 0.060, label: '高点' },
@@ -222,6 +230,14 @@
      */
     lockLayout(lm) {
       if (!lm || !lm.length) return false;
+      // ★ 2026-12-24 有限数校验：MediaPipe 偶发 NaN 帧，若锁进 _layout，
+      //   之后所有点位/活动区计算全变 NaN（奖励点消失、活动区恒判"外"）。
+      //   校准帧要求整帧有限，宁可拒收等下一帧，也不锁半残缺骨架。
+      for (let i = 0; i < lm.length; i++) {
+        const q = lm[i];
+        if (q && (!Number.isFinite(q.x) || !Number.isFinite(q.y) ||
+                  (q.z !== undefined && !Number.isFinite(q.z)))) return false;
+      }
       // 先按校准基线锁定 scale（此刻 beginPhase 尚未触发，_scale 还是默认值 1）
       this.setBodyScale();
       const torsoBase = this._torsoBase(lm);
@@ -230,8 +246,10 @@
       const ankleMid = (la && ra)
         ? { x: (la.x + ra.x) / 2, y: (la.y + ra.y) / 2 }
         : (la || ra || null);
-      if (!torsoBase || !groundBase || !ankleMid) return false;
-      const modelTorsoBase = this._modelTorsoBase() || torsoBase;
+      if (!finitePt(torsoBase) || !finitePt(groundBase) || !finitePt(ankleMid)) return false;
+      const mBase = this._modelTorsoBase();
+      if (mBase && !finitePt(mBase)) return false;
+      const modelTorsoBase = mBase || torsoBase;
       this._layout = {
         torsoBase: { x: torsoBase.x, y: torsoBase.y },
         groundBase: { x: groundBase.x, y: groundBase.y },
@@ -380,14 +398,16 @@
      */
   _joint(index, lm) {
     if (index === 'hipMid') {
-      if (!lm || !lm[J.LH] || !lm[J.RH]) return null;
-      return { x: (lm[J.LH].x + lm[J.RH].x) / 2, y: (lm[J.LH].y + lm[J.RH].y) / 2 };
+      if (!lm) return null;
+      const a = finitePt(lm[J.LH]), b = finitePt(lm[J.RH]);
+      return (a && b) ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null;
     }
     if (index === 'shoulderMid') {
-      if (!lm || !lm[J.LS] || !lm[J.RS]) return null;
-      return { x: (lm[J.LS].x + lm[J.RS].x) / 2, y: (lm[J.LS].y + lm[J.RS].y) / 2 };
+      if (!lm) return null;
+      const a = finitePt(lm[J.LS]), b = finitePt(lm[J.RS]);
+      return (a && b) ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null;
     }
-    return lm ? lm[index] || null : null;
+    return lm ? finitePt(lm[index]) : null;
   },
 
     /**
@@ -431,7 +451,8 @@
     _modelTorsoBase() {
       const a = MF.GLBAvatar;
       if (!a || typeof a.landmarkScreen !== 'function' || !a.isReady || !a.isReady()) return null;
-      const sh = a.landmarkScreen('shoulderMid'), hp = a.landmarkScreen('hipMid');
+      const sh = finitePt(a.landmarkScreen('shoulderMid'));
+      const hp = finitePt(a.landmarkScreen('hipMid'));
       return (sh && hp) ? { x: (sh.x + hp.x) / 2, y: (sh.y + hp.y) / 2 } : (sh || hp || null);
     },
 
@@ -443,7 +464,7 @@
       if (p && p.anchor === 'model') {
         const a = MF.GLBAvatar;
         if (a && typeof a.landmarkScreen === 'function' && a.isReady && a.isReady()) {
-          const s = a.landmarkScreen(key);
+          const s = finitePt(a.landmarkScreen(key));
           if (s) return s;
         }
       }
@@ -732,10 +753,7 @@
         ctx.ellipse(zx, zy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill(); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = inside ? 'rgba(224,242,254,0.9)' : 'rgba(254,226,226,0.95)';
-        ctx.font = '13px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText(inside ? '活动区域' : '请回到活动区域！', zx, zy - ry - 10);
+        // ★ 2026-12-24：活动区文案已去除，仅保留椭圆与出框方向箭头（语音仍播报引导）
         // 出框时画一个指向「应移动方向」的箭头，与方向语音一致
         if (!inside && this._zoneDir) {
           const d = this._zoneDir;
@@ -793,16 +811,7 @@
         this._drawCompassArray(ctx, q.x, q.y, q.rx, q.ry, t, {
           hot, compact, cooldownRatio,
         });
-        ctx.save();
-        ctx.font = '600 12px system-ui';
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(3,7,18,0.85)';
-        ctx.strokeText(p.label, q.x, q.y - q.ry - 9);
-        ctx.fillStyle = hot ? '#FFFFFF' : '#FEF08A';
-        ctx.fillText(p.label, q.x, q.y - q.ry - 9);
-        ctx.restore();
+        // ★ 2026-12-24：奖励点不再绘制文字标签（p.label 仅保留给回调/计分）
       });
 
       this._bursts.forEach(b => {
