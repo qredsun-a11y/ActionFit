@@ -11,8 +11,22 @@
 # capture-landmarks 的图片副本（素材不入库，只有 landmark fixture 入库）
 .tmp/capture-src/
 
-# QA 脚本产生的运行结果（结果本身不入库，结论写进文档）
+# QA 脚本产生的运行结果（脚本入库，截图/数据产物不入库）
 tools/qa/*.json
+tools/qa/*.png
+tools/qa/*.jpg
+tools/qa/screen-captures/
+
+# AI 工具会话记录与开发期预览/对照图（运行时素材在 assets/ 下）
+*.miora
+/*.png
+/preview-model-textures.html
+
+# 模型迭代备份与实验中间体（仅保留当前使用的模型）
+assets/models/*.pre-*
+assets/models/*.bak*
+assets/models/head-*.glb
+assets/models/*-preview.png
 
 # 依赖与缓存
 node_modules/
