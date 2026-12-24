@@ -91,35 +91,8 @@
       this._tick = this._tick.bind(this);
     }
 
-    /** 预加载 2D 立绘（透明 PNG）+ 3D 占位图（GLB 加载空窗期用） */
-    initAvatarImages() {
-      // 3D 占位图独立预加载：立绘就绪（_avatarReady）后本函数会早退，占位图必须先于早退启动，
-      // 且有独立防重标志，避免每次调用重复加载
-      if (!this._avatar3dStarted) {
-        this._avatar3dStarted = true;
-        const load3d = (src, key) => new Promise(res => {
-          const img = new Image();
-          img.onload = () => { this._avatar3dImgs[key] = img; res(); };
-          img.onerror = () => { console.warn('[Game] 3D占位图加载失败:', src); res(); };
-          img.src = src;
-        });
-        load3d('assets/avatar-3d-male.png', 'male');
-        load3d('assets/avatar-3d-female.png', 'female');
-      }
-      if (this._avatarReady) return;
-      const load = (src, key, store) => new Promise(res => {
-        const img = new Image();
-        img.onload = () => { store[key] = img; res(); };
-        img.onerror = () => { console.warn('[Game] 立绘加载失败:', src); res(); };
-        img.src = src;
-      });
-      Promise.all([
-        load('assets/avatar-male.png', 'male', this._avatarImgs),
-        load('assets/avatar-female.png', 'female', this._avatarImgs),
-      ]).then(() => {
-        this._avatarReady = !!(this._avatarImgs.male && this._avatarImgs.female);
-      });
-    }
+    /** 本分支不加载任何角色立绘/3D 占位图 */
+    initAvatarImages() {}
 
     /** 设置角色性别（进入游戏前调用） */
     setAvatarGender(g) {
@@ -396,18 +369,10 @@ triggerJump() {
           this._squatStartY = null;
         }
 
-        // ★ 3D 角色不做人工垂直平移（骨骼驱动已天然实现）。
-        //   若将来需要（例如非真人体检模式），用 GLBAvatar.setVerticalOffset。
-        const glb = MF.GLBAvatar;
-        if (glb && typeof glb.setVerticalOffset === 'function') {
-          glb.setVerticalOffset(0);
-        }
       }
 
-      // 渲染（2D 场景 + 3D 角色叠加层）
+      // 渲染（仅奖励区域与散花层，无游戏背景、无人物模型）
       this._render();
-      const a3 = MF.Avatar3D;
-      if (a3 && a3.isEnabled() && a3._visible) a3.render(dt);
 
       // 关卡结束
       if (this.state === STATE.PLAYING && this.segmentIndex >= this.level.sequence.length) {
@@ -523,66 +488,19 @@ triggerJump() {
       if (MF.Voice) MF.Voice.levelComplete(stars, this.score);
     }
 
-    // ========== 渲染 ==========
+    // ========== 渲染（仅奖励区域与散花层，无游戏背景、无人物模型）==========
     _render() {
-      if (!this.ctx || !this.canvas) return;
-      const w = this.canvas.width = this.canvas.clientWidth;
-      const h = this.canvas.height = this.canvas.clientHeight;
-      this.ctx.clearRect(0, 0, w, h);
-
-      // 1. 关卡独特地貌场景 —— 背景随玩家运动实时变换
-      // action 用「当前任务段的动作」：随任务推进自动切换，且与玩家应做动作同步；
-      // 识别命中时的瞬时反馈由 combo / inAir 承担。
-      if (MF.Scenes && MF.Scenes.drawScene) {
-        const seg = this._currentSegment();
-        MF.Scenes.drawScene(this.ctx, w, h, this.level, {
-          scrollX: this.scrollX,
-          time: performance.now(),
-          action: this.state === STATE.PLAYING && seg ? seg.action : 'idle',
-          combo: this.combo,
-          inAir: this._inAir,
-          progress: this.getProgress(),
-          // 新玩法（原地触碰点位）不需要向前延伸的跑道；旧玩法回退时才画
-          showRunway: !this._pointMode,
-        });
-      }
-
-      // 2. 跑酷场景元素（旧玩法才有）
-      if (this.state === STATE.PLAYING && !this._pointMode) {
-        this._renderRunwayObjects(w, h);
-      }
-
-      // 3. 玩家阴影（地面投影）——旧玩法跑道上的投影；新玩法用居中 3D 角色，不再画
-      if (!this._pointMode && MF.Scenes && MF.Scenes.drawPlayerShadow) {
-        MF.Scenes.drawPlayerShadow(this.ctx, w, h);
-      }
-
-      // 4. 角色（GLB/程序化 3D 启用时让位给各自的 WebGL 层；否则画 2D 立绘）
-      const glbOn = !!(MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible);
-      const use3D = glbOn || !!(MF.useAvatar3D && MF.Avatar3D && MF.Avatar3D.isEnabled() && MF.Avatar3D._visible);
-      if (this.state === STATE.COUNTDOWN || this.state === STATE.PLAYING) {
-        if (!use3D) this._drawCharacter(w, h);
-      }
-
-      // 5. 粒子 + 倒计时
-      if (this.state === STATE.COUNTDOWN) {
-        this._drawCountdown(w, h);
-      } else if (this.state === STATE.PLAYING) {
-        this._drawParticles();
-      }
-
-      // 6. 新玩法：奖励点画在独立高层画布，保证不被 3D 角色遮挡
-      if (this._pointMode && MF.RewardPoints) {
-        if (!this._rewardCanvas) this._rewardCanvas = document.getElementById('reward-canvas');
-        const rc = this._rewardCanvas;
-        if (rc) {
-          if (this.state === STATE.PLAYING) {
-            rc.classList.add('active');
-            MF.RewardPoints.draw(rc, w, h);
-          } else {
-            rc.classList.remove('active');
-          }
-        }
+      if (!this._pointMode || !MF.RewardPoints) return;
+      if (!this._rewardCanvas) this._rewardCanvas = document.getElementById('reward-canvas');
+      const rc = this._rewardCanvas;
+      if (!rc) return;
+      if (this.state === STATE.PLAYING) {
+        rc.classList.add('active');
+        const w = rc.clientWidth || window.innerWidth;
+        const h = rc.clientHeight || window.innerHeight;
+        MF.RewardPoints.draw(rc, w, h);
+      } else {
+        rc.classList.remove('active');
       }
     }
 

@@ -88,9 +88,8 @@
       // Game 命中回调（娱乐化飘字）
       this.game.onHit = (combo, score, info, gain) => this._showHitPop(combo, gain);
 
-      // Game canvas
-      const gameCanvas = document.getElementById('game-canvas');
-      this.game.loadLevel('hainan', gameCanvas); // 预加载但不启动
+      // 本分支无游戏背景画布；预加载关卡数据但不启动
+      this.game.loadLevel('hainan', null);
 
       this._bindEvents();
       this._renderHome();
@@ -179,31 +178,6 @@
         ddModal.onclick = (e) => { if (e.target === ddModal) self._closeDailyDifficulty(); };
       }
 
-      // 首页角色性别选择（进入游戏前选定，决定 3D 角色形象）
-      document.querySelectorAll('.gp-option').forEach(btn => {
-        btn.onclick = () => {
-          const g = btn.getAttribute('data-gender') === 'female' ? 'female' : 'male';
-          self.gender = g;
-          // 更新按钮高亮
-          document.querySelectorAll('.gp-option').forEach(b => {
-            const on = b === btn;
-            b.classList.toggle('active', on);
-            b.setAttribute('aria-pressed', on ? 'true' : 'false');
-          });
-          // 保存到本地，并同时应用到精细 3D 与 2D 立绘
-          try { localStorage.setItem(self.GENDER_KEY, g); } catch (e) {}
-          if (self.game && typeof self.game.setAvatarGender === 'function') {
-            self.game.setAvatarGender(g);
-          }
-          if (MF.useAvatar3D && MF.Avatar3D && typeof MF.Avatar3D.setGender === 'function') {
-            MF.Avatar3D.setGender(g);
-          }
-          if (MF.useGLBAvatar && MF.GLBAvatar && typeof MF.GLBAvatar.setGender === 'function') {
-            MF.GLBAvatar.setGender(g);
-          }
-        };
-      });
-
       // 所有返回按钮
       document.querySelectorAll('[data-back]').forEach(btn => {
         btn.onclick = () => {
@@ -231,16 +205,6 @@
       });
       window.addEventListener('resize', () => {
         if (self.currentScreen === 'map') self._renderMap();
-        if (self.currentScreen === 'game') {
-          const stage = document.getElementById('three-canvas').parentNode;
-          if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible) {
-            MF.GLBAvatar.resize(stage.clientWidth, stage.clientHeight);
-          }
-          const a3 = MF.Avatar3D;
-          if (a3 && a3.isEnabled() && a3._visible) {
-            a3.resize(stage.clientWidth, stage.clientHeight);
-          }
-        }
       });
 
       // 游戏 HUD 退出
@@ -290,13 +254,6 @@
       } else {
         btnStart.textContent = '🗺️ 开始神州闯关';
       }
-
-      // 性别选择按钮高亮同步
-      document.querySelectorAll('.gp-option').forEach(b => {
-        const on = b.getAttribute('data-gender') === this.gender;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
 
       // 首页缩略地图（真实 GeoJSON Canvas）
       this._renderThumbMap();
@@ -989,15 +946,11 @@
       const card = document.getElementById('mission-card');
       card.classList.add('hidden');
 
-      // Canvas 尺寸（用 fallback 防止 display:none → flex 时序问题导致 0）
+      // 骨架画布尺寸（用 fallback 防止 display:none → flex 时序问题导致 0）
       const poseCanvas = document.getElementById('pose-canvas');
-      const gameCanvas = document.getElementById('game-canvas');
       const pcw = poseCanvas.clientWidth; const pch = poseCanvas.clientHeight;
-      const gcw = gameCanvas.clientWidth; const gch = gameCanvas.clientHeight;
       poseCanvas.width = pcw > 0 ? pcw : 400;
       poseCanvas.height = pch > 0 ? pch : 600;
-      gameCanvas.width = gcw > 0 ? gcw : 400;
-      gameCanvas.height = gch > 0 ? gch : 600;
 
       // Pose：校准时已启动，这里只切换 video 到页面 + skeleton canvas
       const pose = this.pose;
@@ -1020,18 +973,15 @@
         return;
       }
 
-      // Game
-      this.game.loadLevel(lv, gameCanvas);
-      // ★ 锁定站位（必须在 loadLevel 之后：loadLevel 会 RewardPoints.reset() 清掉 _layout）。
-      //   用当前真人骨架固定奖励点锚点/scale + 活动区域中心，八动作全程不动。
+      // Game（无游戏背景画布）
+      this.game.loadLevel(lv, null);
+      // 锁定出框保护站位；奖励区域本身每帧跟随真人，不冻结
       this._zonePaused = false;
       this._zoneVoiceAt = 0;
       if (MF.RewardPoints && typeof MF.RewardPoints.lockLayout === 'function') {
         const locked = MF.RewardPoints.lockLayout(pose.lastLandmarks);
         console.log('[StartLevel] lockLayout=' + locked + ' scale=' + (MF.RewardPoints._scale || 1));
       }
-      // 3D 角色叠加层（WebGL 不可用时自动回退 2D）
-      this._initAvatar3D();
       if (MF.Voice) MF.Voice.ready(lv && lv.name);
       this.game.start();
 
@@ -1170,30 +1120,21 @@
       const gs = game ? game.state : null;
       const inGame = gs === 'countdown' || gs === 'playing' || gs === 'paused';
 
-      // ── 活动区域看门（2026-12-21 矩形 → 2026-12-22 模型站位椭圆 + 方向语音）──
-      // 双脚踝离开校准站位 → 暂停时间线 + 模型回待机 + 指导性方向语音；回框 → 自动恢复。
+      // ── 活动区域看门：双脚踝离开校准站位 → 暂停时间线 + 方向语音；回框 → 自动恢复 ──
       // 摄像头与骨架检测全程不停，否则无法检测真人是否回来。
-      if (inGame && rp && lm && lm.length && rp._layout) {
+      if (inGame && rp && lm && lm.length && rp._zoneLayout) {
         const zd = rp.zoneDelta(lm);
         const inside = zd.inside;
         rp._zoneInside = inside;
         if (!inside && gs !== 'paused') {
-          // 出框边沿：暂停 + 模型回站立待机 + 方向语音（2.5s 节流防刷屏）
           if (game.pause && game.pause()) {
             this._zonePaused = true;
-            if (MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady()) {
-              MF.GLBAvatar.reset();   // 骨骼回 bind + 恢复 idle，模型站定
-            }
-            const a3 = MF.Avatar3D;
-            if (MF.useAvatar3D && a3 && a3.isEnabled && a3.isEnabled() && typeof a3.reset === 'function') a3.reset();
             this._speakZoneHint(rp);
           }
         } else if (!inside && gs === 'paused' && this._zonePaused) {
-          // 暂停期间真人改换方向：超过节流则更新方向语音，纠正错误走位
           const hint = (rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
           if (hint !== this._lastZoneHint) this._speakZoneHint(rp);
         } else if (inside && gs === 'paused' && this._zonePaused) {
-          // 回框边沿：恢复时间线 + 语音（模型下一帧起继续跟随）
           if (game.resume && game.resume()) {
             this._zonePaused = false;
             this._zoneVoiceAt = 0;
@@ -1203,17 +1144,6 @@
         }
       }
 
-      // 暂停期间不喂骨架给模型（模型保持待机姿态）；判定已在 game._tick 冻结
-      const syncModel = gs !== 'paused';
-      if (syncModel && lm) {
-        if (MF.useGLBAvatar && MF.GLBAvatar && MF.GLBAvatar.isReady() && MF.GLBAvatar._visible) {
-          MF.GLBAvatar.updateFromPose(lm);
-        }
-        const a3 = MF.Avatar3D;
-        if (MF.useAvatar3D && a3 && a3.isEnabled() && a3._visible) {
-          a3.updateFromPose(lm);
-        }
-      }
       if (game && typeof game.setSkeleton === 'function') {
         game.setSkeleton(lm);
       }
@@ -1230,69 +1160,11 @@
       this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
     },
 
-    /** 角色层：优先 Soldier GLB 精细 3D → 回退程序化 3D → 回退 2D 立绘 */
-    _initAvatar3D() {
-      const a3 = MF.Avatar3D;
-      const canvas = document.getElementById('three-canvas');
-      const self = this;
-      // 立绘始终预加载（作为回退/对比）
-      if (this.game && typeof this.game.initAvatarImages === 'function') this.game.initAvatarImages();
-      if (this.game && typeof this.game.setAvatarGender === 'function') this.game.setAvatarGender(this.gender);
-      if (!canvas) return;
+    /** 本分支不加载人物模型与立绘 */
+    _initAvatar3D() {},
 
-      // B 方案：Soldier GLB（异步加载，ESM 模块）
-      if (MF.useGLBAvatar && MF.GLBAvatar) {
-        MF.GLBAvatar.setGender(this.gender);
-        const done = (ok) => {
-          if (ok) {
-            MF.GLBAvatar.reset();
-            const stage = canvas.parentNode;
-            MF.GLBAvatar.resize(stage.clientWidth, stage.clientHeight);
-            MF.GLBAvatar.setVisible(true);
-            canvas.style.display = '';
-            canvas.classList.add('active');
-            // 隐藏旧的程序化 3D 层
-            if (a3 && a3.isEnabled && a3.isEnabled()) a3.setVisible(false);
-          } else {
-            // 加载失败：回退 2D 立绘
-            MF.useGLBAvatar = false;
-            self._initAvatar3D();
-          }
-        };
-        const p = MF.GLBAvatar.init(canvas, this.gender);
-        if (p && typeof p.then === 'function') p.then(done);
-        return;
-      }
-
-      if (!a3) return;
-      if (MF.useAvatar3D) {
-        // 程序化精细 3D（旧 B 方案）
-        if (typeof a3.setGender === 'function') a3.setGender(this.gender);
-        if (!a3._renderer) { if (!a3.init(canvas)) { MF.useAvatar3D = false; } }
-        if (a3._renderer) {
-          a3.reset();
-          const stage = canvas.parentNode;
-          a3.resize(stage.clientWidth, stage.clientHeight);
-          a3.setVisible(true);
-          canvas.style.display = '';
-          canvas.classList.add('active');
-          return;
-        }
-      }
-      // 回退：隐藏 3D，用 2D 立绘
-      if (a3.isEnabled && a3.isEnabled()) a3.setVisible(false);
-      canvas.classList.remove('active');
-      canvas.style.display = 'none';
-    },
-
-    /** 隐藏 3D 层，回到 2D 场景 */
-    _hideAvatar3D() {
-      const a3 = MF.Avatar3D;
-      const canvas = document.getElementById('three-canvas');
-      if (MF.GLBAvatar && typeof MF.GLBAvatar.setVisible === 'function') MF.GLBAvatar.setVisible(false);
-      if (a3) a3.setVisible(false);
-      if (canvas) { canvas.classList.remove('active'); canvas.style.display = 'none'; }
-    },
+    /** 兼容旧调用 */
+    _hideAvatar3D() {},
 
     _stopHudTimer() {
       if (this._hudTimer) { clearInterval(this._hudTimer); this._hudTimer = null; }
@@ -1336,14 +1208,6 @@
           ? `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成`
           : `🎲 ${lv.name} · 已完成`;
       }
-      // 地理知识卡背景
-      const geoCard = document.getElementById('result-geo-card');
-      geoCard.style.background = `linear-gradient(135deg, ${lv.bgColor}dd, ${lv.bgColor}66)`;
-      document.getElementById('result-emoji').textContent = lv.emoji;
-      document.getElementById('result-geo-name').textContent =
-        lv.seasonLabel ? `${lv.name} · ${lv.seasonLabel}` : lv.name;
-      document.getElementById('result-geo-blurb').textContent = lv.geoBlurb;
-
       document.getElementById('result-title').textContent =
         result.stars >= 2 ? '🎉 闯关成功！' : result.stars >= 1 ? '👍 完成挑战！' : '💪 继续加油！';
       document.getElementById('result-score').textContent = result.score;

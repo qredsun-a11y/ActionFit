@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css?v=20261223b" />
+  <link rel="stylesheet" href="css/style.css?v=20261225a" />
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -50,21 +50,6 @@
         <div class="stat-card">
           <div class="stat-num" id="stat-today">0</div>
           <div class="stat-label">📅 今日打卡</div>
-        </div>
-      </div>
-
-      <!-- 角色性别选择（进入游戏前选定，决定 3D 角色形象） -->
-      <div class="gender-picker" id="gender-picker">
-        <div class="gp-label">选择你的角色</div>
-        <div class="gp-options">
-          <button type="button" class="gp-option active" data-gender="male" aria-pressed="true">
-            <span class="gp-avatar gp-male">👦</span>
-            <span class="gp-name">男孩</span>
-          </button>
-          <button type="button" class="gp-option" data-gender="female" aria-pressed="false">
-            <span class="gp-avatar gp-female">👧</span>
-            <span class="gp-name">女孩</span>
-          </button>
         </div>
       </div>
 
@@ -248,15 +233,11 @@
       </div>
 
       <div class="stage">
-        <!-- 摄像头画面（镜像显示） -->
+        <!-- 镜像真人画面（保留） -->
         <video id="video" playsinline muted></video>
-        <!-- 姿态骨架绘制 -->
+        <!-- 真人识别 33 骨架点（沿用现有方案） -->
         <canvas id="pose-canvas"></canvas>
-        <!-- 游戏场景（角色、特效） -->
-        <canvas id="game-canvas"></canvas>
-        <!-- 3D 角色层（WebGL 叠加，骨架实时驱动；不可用时自动隐藏回退 2D） -->
-        <canvas id="three-canvas"></canvas>
-        <!-- 动作触碰奖励点层（盖在 3D 之上，避免被角色遮挡） -->
+        <!-- 纯真人骨架奖励区域 + 暖金光点散花层 -->
         <canvas id="reward-canvas"></canvas>
         <!-- 当前识别到的动作提示 -->
         <div class="action-indicator" id="action-indicator">检测中…</div>
@@ -274,12 +255,6 @@
   <section id="screen-result" class="screen">
     <div class="result-card" id="result-card">
       <div class="result-stamp" id="result-stamp">★ 第 1 站 已完成</div>
-      <!-- 地理知识卡片背景 -->
-      <div class="result-geo-card" id="result-geo-card">
-        <div class="result-geo-emoji" id="result-emoji">🌴</div>
-        <div class="result-geo-name" id="result-geo-name">海南椰林</div>
-        <div class="result-geo-blurb" id="result-geo-blurb">热带海岛，椰林沙滩...</div>
-      </div>
 
       <h2 id="result-title">🎉 闯关成功！</h2>
       <div class="result-stars" id="result-stars">★★★</div>
@@ -319,38 +294,23 @@
     </div>
   </section>
 
-  <!-- ESM 模块映射：GLB 精细 3D 角色（Soldier）用 importmap 加载 three ESM + GLTFLoader -->
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "./vendor/three/three.module.js",
-      "three/addons/": "./vendor/three/"
-    }
-  }
-  </script>
-  <script type="module" src="js/avatar-glb.js?v=20261224n"></script>
-
   <!-- 多人姿态（B 方案）：Tasks Vision ESM 桥接，异步加载失败会自动回退 legacy pose -->
   <script type="module" src="js/tasks-pose-bridge.js"></script>
 
-  <!-- 脚本加载顺序：platform → actions → scenes/voice/levels/pose → game → main -->
+  <!-- 脚本加载顺序：platform → actions → voice/levels/pose → game → main -->
   <script src="js/platform.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/china-map.js"></script>
   <script src="js/actions.js"></script>
-  <script src="js/scenes.js?v=20261223b"></script>
-  <script src="js/voice.js?v=20261224o"></script>
-  <script src="js/reward-points.js?v=20261224m"></script>
+  <script src="js/voice.js?v=20261225a"></script>
+  <script src="js/reward-points.js?v=20261225a"></script>
   <script src="js/levels.js?v=20261223b"></script>
   <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
   <script src="js/player-lock.js"></script>
-  <script src="js/pose.js?v=20261224j"></script>
+  <script src="js/pose.js?v=20261225a"></script>
   <!-- B 方案多人适配器（依赖 pose.js 导出的 ActionDetector） -->
   <script src="js/tasks-pose-adapter.js?v=20261224j"></script>
-  <!-- Three.js（本地自托管 UMD，r160；国内 CDN 间歇阻断） -->
-  <script src="vendor/three/three.min.js"></script>
-  <script src="js/three-avatar.js"></script>
-  <script src="js/game.js?v=20261223f"></script>
-  <script src="js/main.js?v=20261223a"></script>
+  <script src="js/game.js?v=20261225a"></script>
+  <script src="js/main.js?v=20261225a"></script>
 </body>
 </html>
