@@ -19,6 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { execFileSync } = require('child_process');
 const WebSocket = require('ws');
 
 const PORT = 19222;
@@ -27,6 +28,18 @@ const OUT_DIR = path.join(__dirname, 'screen-captures');
 const OUT_PNG = path.join(OUT_DIR, 'device-8actions-rewards.png');
 const OUT_JSON = path.join(OUT_DIR, 'device-8actions-rewards.json');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** 真实用户手势：CDP Runtime.evaluate 里的 .click() 是 untrusted，Chrome 会拒绝 speechSynthesis。
+ *  用 adb shell input tap 注入可信点击，才可能真正解锁 Android Chrome 的 TTS。 */
+function adbTap() {
+  try {
+    const sz = execFileSync('adb', ['shell', 'wm', 'size'], { encoding: 'utf8', timeout: 5000 }).trim();
+    const m = sz.match(/(\d+)x(\d+)/);
+    if (!m) return null;
+    const x = Math.round(Number(m[1]) * 0.5), y = Math.round(Number(m[2]) * 0.22);
+    execFileSync('adb', ['shell', 'input', 'tap', String(x), String(y)], { stdio: 'ignore', timeout: 5000 });
+    return { x, y };
+  } catch (e) { return null; }
+}
 const SEC = (() => {
   const m = process.argv.find(a => /^--sec=/.test(a));
   return m ? Math.max(4, parseFloat(m.split('=')[1])) : 8;
@@ -91,15 +104,18 @@ async function connect() {
 
   const checkExpr = `(function(){
     var sc = [].filter.call(document.scripts||[], function(s){return /reward-points\\.js/.test(s.src||'');})[0];
+    var ag = [].filter.call(document.scripts||[], function(s){return /avatar-glb\\.js/.test(s.src||'');})[0];
+    var vc = [].filter.call(document.scripts||[], function(s){return /voice\\.js/.test(s.src||'');})[0];
     var cssOk = false;
     for (var k=0;k<document.styleSheets.length;k++) { try { if (document.styleSheets[k].cssRules.length>0) cssOk=true; } catch(e){} }
-    return !!(window.MF && MF.App && MF.RewardPoints && sc && /${VER}/.test(sc.src) && cssOk);
+    return !!(window.MF && MF.App && MF.RewardPoints && sc && /${VER}/.test(sc.src)
+      && ag && /20261224n/.test(ag.src) && vc && /20261224o/.test(vc.src) && cssOk);
   })()`;
   let ready = false;
   try { ready = await c.ev(checkExpr); } catch (e) {}
   if (!ready) {
     console.log('[..] 页面版本或 CSS 未就绪，reload 一次…');
-    await c.send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=8actions' + Date.now() });
+    await c.send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224m' + Date.now() });
     for (let i = 0; i < 24; i++) {
       await sleep(500);
       try { ready = await c.ev(checkExpr); } catch (e) {}
@@ -156,7 +172,31 @@ async function connect() {
       action: null, running: false, t0: 0, samples: 0, lmOk: 0, drawCalls: 0,
       mismatch: 0, expected: 0, inDraw: false, frameDraw: 0,
       hits: [], minDist: 99, bestDist: 99, insideZone: 0, log: [], snap: null, frames: [],
+      voiceLog: [], ttsLog: [], ttsStarted: 0, ttsErrors: 0, segTtsStart: 0, segTtsErr: 0,
     };
+    // 记录语音播报【调用】与【实际发声】两条口径：调用数 ≠ 发声数，
+    //   Android Chrome 自动播放策略会直接 onerror('not-allowed') 拒绝朗读。
+    if (MF.Voice && typeof MF.Voice.speak === 'function') {
+      var origSpeak = MF.Voice.speak;
+      window.__V8_ORIG_SPEAK = origSpeak;
+      MF.Voice.speak = function(txt, opts){
+        V.voiceLog.push({ t:+((performance.now()-V.t0)/1000).toFixed(2), text:String(txt) });
+        return origSpeak.apply(this, arguments);
+      };
+    }
+    var origSynthSpeak = window.speechSynthesis && window.speechSynthesis.speak;
+    if (origSynthSpeak) {
+      window.__V8_ORIG_SYNTH_SPEAK = origSynthSpeak;
+      window.speechSynthesis.speak = function(u){
+        var rec = { text:String(u && u.text || ''), started:false, error:null, ended:false };
+        V.ttsLog.push(rec);
+        var pStart = u.onstart, pErr = u.onerror, pEnd = u.onend;
+        u.onstart = function(e){ rec.started=true; V.ttsStarted++; if(pStart)pStart.call(this,e); };
+        u.onerror = function(e){ rec.error=(e&&e.error)||'unknown'; V.ttsErrors++; if(pErr)pErr.call(this,e); };
+        u.onend = function(e){ rec.ended=true; if(pEnd)pEnd.call(this,e); };
+        return origSynthSpeak.call(this, u);
+      };
+    }
     window.__V8_ORIG_REWARD = rp.onReward;
     rp.onReward = function(info){
       V.hits.push({ t:+((performance.now()-V.t0)/1000).toFixed(2), point:info.point, label:info.label });
@@ -199,12 +239,14 @@ async function connect() {
       '<span id="v8-s" style="font-size:13px;color:#7CFC00;"></span>'+
       '<span id="v8-h" style="font-size:13px;color:#FEF08A;"></span>'+
       '<span id="v8-d" style="font-size:12px;color:#9FE8FF;"></span>'+
-      '</div><div id="v8-tip" style="font-size:12px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>';
+      '</div><div id="v8-tip" style="font-size:16px;font-weight:bold;color:#FDE68A;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>';
     (document.body||document.documentElement).appendChild(box);
 
     window.__V8_SET = function(action, tip, next){
       V.action = action; V.t0 = performance.now(); V.samples = 0; V.lmOk = 0;
-      V.drawCalls = 0; V.mismatch = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true; V.frames = [];
+      V.drawCalls = 0; V.mismatch = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true;
+      V.frames = []; V.voiceLog = [];
+      V.segTtsStart = V.ttsStarted; V.segTtsErr = V.ttsErrors;
       if (MF.App.game) MF.App.game.state = 'idle';   // 冻结时间线，避免看门进入 paused 自带绘制
       rp.beginPhase(action, 60, 0.133);
       V.expected = (window.__QA_GROUPS[rp._activeGroup]||[]).length;
@@ -213,18 +255,21 @@ async function connect() {
       var a = document.getElementById('v8-a'), t = document.getElementById('v8-tip');
       var name = (MF.Actions && MF.Actions.label(action)) || action;
       var say = (MF.Actions && MF.Actions.say(action)) || name;
+      var guide = String(tip || '').replace(/^\\d\\/8\\s*/, '');
+      var voiceText = '请做：' + say + '。' + guide;
       if (a) a.textContent = '调试 · ' + name + '（' + action + '）';
-      if (t) t.textContent = tip + (next ? '   ｜ 下一动作：' + ((MF.Actions && MF.Actions.full(next)) || next) : '');
-      // ★ 语音播报具体动作名称（单一数据源 Actions.say，priority=high 打断上一条）
+      if (t) t.textContent = '请做：' + name + ' — ' + guide
+        + (next ? '   ｜ 下一：' + ((MF.Actions && MF.Actions.full(next)) || next) : '');
+      // ★ 语音提示：动作名 + 要领。真实手势已在循环前解锁；本段内不再额外 cancel()，
+      //   避免 Android Chrome 连续 cancel 吞掉紧随其后的 speak（voice.js 内已做 350ms 节流）。
       if (MF.Voice && MF.Voice.isSupported && MF.Voice.isSupported()) {
-        MF.Voice.cancel();
-        MF.Voice.speak('请做：' + say, { priority: 'high', rate: 1.0 });
+        MF.Voice.speak(voiceText, { priority: 'high', rate: 1.0 });
       } else if (window.speechSynthesis) {
         try {
-          window.speechSynthesis.cancel();
-          var u = new SpeechSynthesisUtterance('请做：' + say);
+          var u = new SpeechSynthesisUtterance(voiceText);
           u.lang = 'zh-CN'; u.rate = 1.0;
           window.speechSynthesis.speak(u);
+          V.voiceLog.push({ t:0, text:voiceText });
         } catch (e) {}
       }
       return true;
@@ -242,6 +287,8 @@ async function connect() {
       rp._drawCompassArray = window.__V8_ORIG_DRAW;
       rp.draw = window.__V8_ORIG_RPDRAW;
       rp.onReward = window.__V8_ORIG_REWARD;
+      if (MF.Voice && window.__V8_ORIG_SPEAK) MF.Voice.speak = window.__V8_ORIG_SPEAK;
+      if (window.speechSynthesis && window.__V8_ORIG_SYNTH_SPEAK) window.speechSynthesis.speak = window.__V8_ORIG_SYNTH_SPEAK;
       var game = MF.App && MF.App.game;
       if (game && window.__V8_ORIG_RENDER) game._render = window.__V8_ORIG_RENDER;
       if (game) game.state = 'idle';
@@ -291,6 +338,19 @@ async function connect() {
   })()`);
   console.log('[ok] 底部窄条调试浮层已开启');
 
+  // ★ 真实手势解锁 TTS：CDP Runtime.evaluate 的 .click() 不可信，Android Chrome 会以
+  //   onerror('not-allowed') 拒绝所有 speechSynthesis.speak。用 adb input tap 产生可信点击。
+  let unlock = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pt = adbTap();
+    await sleep(1100);
+    unlock = JSON.parse(await c.ev(`(function(){var v=window.__V8;return JSON.stringify({
+      started:v.ttsStarted, errors:v.ttsErrors, unlocked:!!(MF.Voice&&MF.Voice._ttsUnlocked),
+      err:MF.Voice&&MF.Voice._ttsError, log:v.ttsLog});})()`));
+    console.log('[voice] 真实手势解锁', attempt + 1, JSON.stringify(pt), '→', JSON.stringify(unlock));
+    if (unlock.started > 0 || unlock.unlocked) break;
+  }
+
   // 逐动作真人验证
   const results = [];
   for (let i = 0; i < ACTIONS.length; i++) {
@@ -315,6 +375,8 @@ async function connect() {
     const final = JSON.parse(await c.ev('window.__V8_SNAP()'));
     const hits = JSON.parse(await c.ev('JSON.stringify(window.__V8.hits)'));
     const frames = JSON.parse(await c.ev('JSON.stringify(window.__V8.frames)'));
+    const voiceLog = JSON.parse(await c.ev('JSON.stringify(window.__V8.voiceLog)'));
+    const segTts = JSON.parse(await c.ev('JSON.stringify({started:window.__V8.ttsStarted,errors:window.__V8.ttsErrors,segStart:window.__V8.segTtsStart,segErr:window.__V8.segTtsErr,log:window.__V8.ttsLog})'));
     // 选最佳帧：命中数多优先，其次最小归一距离
     const best = shots.slice().sort((x, y) => {
       if (y.snap.hits !== x.snap.hits) return y.snap.hits - x.snap.hits;
@@ -329,15 +391,34 @@ async function connect() {
       insideZoneRatio: +(final.insideZone / Math.max(final.samples, 1)).toFixed(2),
       drawCalls: final.drawCalls, mismatch: final.mismatch, onlyActive,
       bestShot: best, allShots: shots.map(s => s.snap), frames,
+      voiceLog, voiceCalls: voiceLog.length,
+      ttsStarted: segTts.started - segTts.segStart,
+      ttsErrors: segTts.errors - segTts.segErr,
       inEllipseFrames: frames.filter(f => f.n != null && f.n <= 1).length,
     };
     results.push(rec);
-    console.log(`  骨架 ${final.lmOk}/${final.samples} · 命中 ${hits.length} · 归一距离 ${final.minDist} · 进圈帧 ${rec.inEllipseFrames}/${frames.length} · onlyActive=${onlyActive} (${final.drawCalls}/${final.required * final.samples}) · 活动区 ${rec.insideZoneRatio}`);
+    console.log(`  骨架 ${final.lmOk}/${final.samples} · 命中 ${hits.length} · 归一距离 ${final.minDist} · 进圈帧 ${rec.inEllipseFrames}/${frames.length} · onlyActive=${onlyActive} (${final.drawCalls}/${final.required * final.samples}) · 活动区 ${rec.insideZoneRatio} · 语音调用 ${voiceLog.length} / 实发 ${rec.ttsStarted} / 拒绝 ${rec.ttsErrors}`);
   }
+  const voiceMeta = JSON.parse(await c.ev(`(function(){
+    var vs = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    return JSON.stringify({
+      supported: !!(MF.Voice && MF.Voice.isSupported && MF.Voice.isSupported()),
+      enabled: !!(MF.Voice && MF.Voice._enabled),
+      zhVoices: vs.filter(function(v){return /zh/i.test(v.lang||'');}).map(function(v){return v.name+'('+v.lang+')';}),
+      gender: MF.App && MF.App.gender, glbGender: MF.GLBAvatar && MF.GLBAvatar._gender,
+      ttsUnlocked: !!(MF.Voice && MF.Voice._ttsUnlocked), ttsError: MF.Voice && MF.Voice._ttsError,
+      ttsStarted: window.__V8 ? window.__V8.ttsStarted : 0,
+      ttsErrors: window.__V8 ? window.__V8.ttsErrors : 0,
+      ttsLog: window.__V8 ? window.__V8.ttsLog : []
+    });
+  })()`));
   await c.ev('window.__V8_STOP()');
   console.log('\n[ok] 调试浮层已关闭，产品回调与画布状态已恢复');
+  console.log('[voice]', JSON.stringify(voiceMeta));
 
   // 生成 8 格拼图
+  const montTitle = 'Android 真机 · ' + (voiceMeta.glbGender === 'male' ? '男性' : '女性')
+    + '模型 · 语音+文字提示 · 八动作真人验证';
   const mont = await c.ev(`(async function(){
     var DATA = ${JSON.stringify(results.map(r => ({ png: 'data:image/png;base64,' + r.bestShot.png,
       label: r.action + ' · 命中 ' + r.hitCount + ' · 距离 ' + r.minDist + (r.humanOk ? '' : ' · 骨架不足') })))};
@@ -346,7 +427,7 @@ async function connect() {
     var c=document.createElement('canvas'); c.width=PAD+COLS*(TW+PAD); c.height=HDR+ROWS*(TH+LBL+PAD);
     var g=c.getContext('2d'); g.fillStyle='#0f172a'; g.fillRect(0,0,c.width,c.height);
     g.fillStyle='#f8fafc'; g.font='bold 20px system-ui'; g.textAlign='left';
-    g.fillText('Android 真机 · 八个动作奖励区域真人验证（底部调试条）', PAD, 34);
+    g.fillText(${JSON.stringify(montTitle)}, PAD, 34);
     for(var k=0;k<IMGS.length;k++){
       var col=k%COLS, row=Math.floor(k/COLS);
       var x=PAD+col*(TW+PAD), y=HDR+row*(TH+LBL+PAD);
@@ -360,6 +441,11 @@ async function connect() {
 
   const summary = {
     version: VER, mode: 'human', secPerAction: SEC,
+    gender: voiceMeta.glbGender, voice: voiceMeta,
+    voiceTotalCalls: results.reduce((s, r) => s + r.voiceCalls, 0),
+    voiceRealSpoken: results.reduce((s, r) => s + r.ttsStarted, 0),
+    voiceErrors: results.reduce((s, r) => s + r.ttsErrors, 0),
+    voiceOk: results.every(r => r.ttsStarted > 0 && r.ttsErrors === 0),
     human: results.every(r => r.humanOk),
     onlyActive: results.every(r => r.onlyActive),
     allHit: results.every(r => r.hitCount > 0),
@@ -377,6 +463,9 @@ async function connect() {
     'onlyActive', r.onlyActive ? 'OK' : 'FAIL'));
   console.log('真人:', summary.human, '仅当前动作点位:', summary.onlyActive, '全动作命中:', summary.allHit);
   console.log('零命中动作:', summary.zeroHitActions.length ? summary.zeroHitActions.join(', ') : '无');
+  console.log('模型:', voiceMeta.glbGender, '语音调用:', summary.voiceTotalCalls, '次 · 实际发声:', summary.voiceRealSpoken,
+    '次 · onerror:', summary.voiceErrors, '次 / 中文语音', voiceMeta.zhVoices.length, '个 · 语音OK:', summary.voiceOk);
+  if (summary.voiceErrors > 0) console.log('[voice-errors]', JSON.stringify(voiceMeta.ttsLog.filter(x => x.error)));
   console.log(summary.allGreen ? '✅ 8/8 ALL GREEN' : '⚠️ 存在未通过项（详见 JSON）');
   console.log('[png]', OUT_PNG);
   console.log('[json]', OUT_JSON);

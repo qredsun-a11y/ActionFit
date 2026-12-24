@@ -62,7 +62,8 @@ const boot = require('./cdp-boot.cjs');
   const noRuntime = c.hasBackCfg === false && c.runtimeBack === false && c.hasHeadBottom === false;
   const noCustomCut = maleMeshes.concat(femaleMeshes).every(x => x.customCut === false);
   const doubleSide = maleMeshes.concat(femaleMeshes).filter(x=>x.name==='node_0').every(x => x.side === 2);
-  const genderFiles = m.url === './assets/models/new_head.glb' && f.url === './assets/models/female_head.glb';
+  const genderFiles = m.url.indexOf('./assets/models/new_head.glb') === 0
+    && f.url.indexOf('./assets/models/female_head.glb') === 0;
   const box = c.box || {};
   const bodyLocked = box.neckCutHeight === 1.77 && box.minMaskZ === -0.25 && box.narrowBandX === 0.16
     && box.frontMaskZ === 0.05 && box.frontCutY === 1.70;

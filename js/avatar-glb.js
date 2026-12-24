@@ -116,7 +116,7 @@ const HEAD_SWAP_CONFIG = {
     female: {
       // ★ 图生3D新生成的长发女性头像（源 head-no-neck.glb，A 方案去脖颈）。
       //   该头 node 绕 X+90°、底部切到下巴，坐标与机甲头不同，用机甲实测校准过的专用对位。
-      url: './assets/models/female_head.glb',
+      url: './assets/models/female_head.glb?v=20261224a',
       // 2026-12-19 头部大小调到与男性类似：0.285 → 0.40（女性头模型本身偏小且 z 靠后，实测 0.40 观感接近男性 0.289）
       scale: 0.40,
       // 2026-12-19 头部下移微调：y 0.015 → 0.008（头部略降，下巴仍坐进高领，无盖脸/悬空）

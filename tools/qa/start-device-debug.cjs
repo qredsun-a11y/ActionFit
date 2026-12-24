@@ -18,6 +18,36 @@ const WAIT = (() => {
   const m = process.argv.find(a => /^--wait=/.test(a));
   return m ? Math.max(20, parseInt(m.split('=')[1], 10)) : 120;
 })();
+const GENDER = (() => {
+  const m = process.argv.find(a => /^--gender=/.test(a));
+  return m ? (m.split('=')[1] === 'female' ? 'female' : 'male') : null;
+})();
+
+/**
+ * 站姿门槛：33 点骨架不等于「站直全身入镜」。
+ * 坐姿/盘腿帧会让 lockLayout 锁到 scale=1、仿射撞 clamp 下限 0.5（无效校准），
+ * 故点校准前要求双踝中点明显低于双髋中点并连续稳定 3 秒。
+ */
+async function waitStanding(ev, maxSec) {
+  const expr = `(function(){
+    var lm=MF.App&&MF.App.pose&&MF.App.pose.lastLandmarks;
+    if(!lm||lm.length!==33)return JSON.stringify({ok:false,lm:0});
+    var hip={x:(lm[23].x+lm[24].x)/2,y:(lm[23].y+lm[24].y)/2};
+    var ank={x:(lm[27].x+lm[28].x)/2,y:(lm[27].y+lm[28].y)/2};
+    var sh={x:(lm[11].x+lm[12].x)/2,y:(lm[11].y+lm[12].y)/2};
+    var drop=ank.y-hip.y, torso=Math.hypot(sh.x-hip.x,sh.y-hip.y);
+    return JSON.stringify({ok:drop>0.16&&torso>0.06,drop:+drop.toFixed(3),torso:+torso.toFixed(3),lm:33});
+  })()`;
+  let streak = 0, last = null;
+  for (let i = 0; i < maxSec * 2; i++) {
+    await sleep(500);
+    try { last = JSON.parse(await ev(expr)); } catch (e) { continue; }
+    streak = last.ok ? streak + 1 : 0;
+    if (streak >= 6) { console.log('[ok] 真人站姿稳定', JSON.stringify(last)); return true; }
+    if (i % 20 === 19) console.log('[..] 等待站姿全身入镜', JSON.stringify(last));
+  }
+  throw new Error('真人未站直/全身入镜，拒绝校准（避免锁进病态布局）: ' + JSON.stringify(last));
+}
 
 function listTargets() {
   return new Promise((resolve, reject) => {
@@ -77,6 +107,10 @@ function listTargets() {
     console.log('[..] 3D 角色未初始化，重载页面并走正常开始流程…');
     await send('Network.enable');
     try { await send('Network.setCacheDisabled', { cacheDisabled: false }); } catch (e) {}
+    if (GENDER) {
+      await ev(`(function(){try{localStorage.setItem('motionfit_gender', ${JSON.stringify(GENDER)});}catch(e){}return true;})()`);
+      console.log('[ok] 角色性别设为', GENDER);
+    }
     await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224m&redebug=' + Date.now() });
     let pageOk = false;
     for (let i = 0; i < 40; i++) {
@@ -110,6 +144,7 @@ function listTargets() {
       if (i % 10 === 9) console.log('[..]', i + 1 + 's lm=' + calLm);
     }
     if (calLm !== 33) throw new Error('校准前未检出真人 33 点骨架，拒绝进入关卡（会导致 _layout 锁定失败）');
+    await waitStanding(ev, WAIT);
     let calDisabled = true;
     for (let i = 0; i < 35; i++) {
       await sleep(400);
@@ -130,6 +165,7 @@ function listTargets() {
       if (i % 10 === 9) console.log('[..]', i + 1 + 's lm=' + lm);
     }
     if (lm !== 33) throw new Error('超时未检测到真人骨架，请站回镜头前再重试');
+    await waitStanding(ev, WAIT);
 
     console.log('[..] 重新进入校准卡…');
     await ev("(function(){MF.App._closeDailyDifficulty();MF.App._enterCalibrate();return true;})()");
@@ -167,6 +203,7 @@ function listTargets() {
     throw new Error('校准未完成或 _layout 未锁定（lockLayout 失败会导致八动作点位漂移）: ' + JSON.stringify(st));
   }
   console.log('[ok] _layout 已锁定，scale=' + await ev('MF.RewardPoints._scale'));
+  console.log('[ok] 当前角色性别 ' + await ev("(function(){return JSON.stringify({app:MF.App.gender,glb:MF.GLBAvatar&&MF.GLBAvatar._gender});})()"));
 
   await ev(`(function(){
     var a=MF.App,g=a.game,rp=MF.RewardPoints;

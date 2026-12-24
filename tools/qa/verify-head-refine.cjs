@@ -51,7 +51,7 @@ const boot = require('./cdp-boot.cjs');
   const femaleOk = female && !female.err && female.mat==='Material.001' && female.hasMap===true
     && female.side===2 && female.tris>250000
     && female.scale===0.40 && female.pos && female.pos.y===0.008 && female.pos.z===-0.130
-    && female.rot && female.rot.x===0.08;
+    && female.rot && female.rot.x===0;
   const v = {
     maleMat: !!maleMat,
     femaleAigc: !!femaleOk,

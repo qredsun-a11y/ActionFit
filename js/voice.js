@@ -29,6 +29,9 @@
     _volume: 1.0,         // 音量
     _lastText: '',        // 上一句播报文本（同句节流用）
     _lastAt: 0,           // 上一句播报时间
+    _lastCancelAt: 0,     // 上次 cancel() 时间（防连续 cancel 吞掉紧随其后的 speak）
+    _ttsUnlocked: false,  // 真实用户手势已解锁 TTS（onstart 置位）
+    _ttsError: null,      // 最近一次 TTS 错误（诊断用，如 not-allowed）
 
     /** 初始化：等语音引擎加载完成（异步） */
     init() {
@@ -43,17 +46,27 @@
       load();
       window.speechSynthesis.onvoiceschanged = load;
 
-      // 用户交互后尝试解锁（Chrome 需要）
-      document.addEventListener('click', () => this._warmUp(), { once: true });
-      document.addEventListener('touchstart', () => this._warmUp(), { once: true });
+      // ★ 真实用户手势解锁（Chrome/Safari 需要 trusted click/touchstart）。
+      //   不能用 { once: true }：CDP 合成点击或首次不可信点击也会消耗掉监听，
+      //   后续真实手势就没有机会解锁；改为常驻监听 + _ttsUnlocked 去重。
+      const unlock = () => this._warmUp();
+      document.addEventListener('click', unlock);
+      document.addEventListener('touchstart', unlock);
     },
 
-    /** 预热（播放一个极短的静音以解锁 iOS） */
+    /** 预热：在真实用户手势回调栈内发一句极短可听语音以解锁 TTS。
+     *  纯 volume=0 静音 utterance 在 Android Chrome 上不会建立 speechSynthesis 的用户激活。 */
     _warmUp() {
-      if (!this._enabled) return;
+      if (!this._enabled || this._ttsUnlocked) return;
       try {
-        const u = new SpeechSynthesisUtterance(' ');
-        u.volume = 0;
+        const u = new SpeechSynthesisUtterance('开始');
+        u.lang = 'zh-CN';
+        u.rate = 1.2;
+        u.volume = 0.01;
+        const v = this._pickZhVoice();
+        if (v) u.voice = v;
+        u.onstart = () => { this._ttsUnlocked = true; this._ttsError = null; };
+        u.onerror = (e) => { this._ttsError = (e && e.error) || 'unknown'; };
         window.speechSynthesis.speak(u);
       } catch (e) {}
     },
@@ -100,10 +113,15 @@
         const v = this._pickZhVoice();
         if (v) u.voice = v;
 
-        // 优先级高的打断队列（如 "糟糕" 打断 "非常好"）
-        if (opts.priority === 'high') {
+        // 优先级高的打断队列（如 "糟糕" 打断 "非常好"）。
+        // ★ Android Chrome 上连续 cancel() 会连同紧随其后的 speak() 一起吞掉，
+        //   故加 350ms 节流：同帧重复 cancel 不执行，保证新句能真正入队发声。
+        if (opts.priority === 'high' && now - this._lastCancelAt > 350) {
           window.speechSynthesis.cancel();
+          this._lastCancelAt = now;
         }
+        u.onstart = () => { this._ttsUnlocked = true; this._ttsError = null; };
+        u.onerror = (e) => { this._ttsError = (e && e.error) || 'unknown'; };
         window.speechSynthesis.speak(u);
       } catch (e) {
         console.warn('[Voice] 播报失败:', e.message);

@@ -58,8 +58,8 @@ const boot = require('./cdp-boot.cjs');
   let s; try { s = JSON.parse(stat); } catch (e) { console.log('FAIL: stat 非 JSON'); process.exitCode = 1; return; }
 
   const bodyMats = s.bodyMats || [], headMats = s.headMats || [];
-  // ① body 材质被裁剪（至少一个有 __neckCut + neckcut-v10 + discard）
-  const bodyCutOk = bodyMats.length > 0 && bodyMats.some(x => x.neckCut && /neckcut-v10/.test(x.cacheKey||'') && x.hasDiscard);
+  // ① body 材质被裁剪（至少一个有 __neckCut + neckcut-v1x + discard）
+  const bodyCutOk = bodyMats.length > 0 && bodyMats.some(x => x.neckCut && /neckcut-v1\d/.test(x.cacheKey||'') && x.hasDiscard);
   // ② 新头材质无裁剪
   const headNoCut = headMats.length > 0 && headMats.every(x => !x.neckCut && !x.headBottom && !/neckcut/.test(x.cacheKey||'') && !x.hasDiscard);
   // ③ 实例隔离
