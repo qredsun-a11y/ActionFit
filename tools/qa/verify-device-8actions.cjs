@@ -22,7 +22,7 @@ const http = require('http');
 const WebSocket = require('ws');
 
 const PORT = 19222;
-const VER = '20261224d';
+const VER = '20261224k';
 const OUT_DIR = path.join(__dirname, 'screen-captures');
 const OUT_PNG = path.join(OUT_DIR, 'device-8actions-rewards.png');
 const OUT_JSON = path.join(OUT_DIR, 'device-8actions-rewards.json');
@@ -33,14 +33,14 @@ const SEC = (() => {
 })();
 
 const ACTIONS = [
-  { id: 'walk',       tip: '原地走，抬脚踩左右两个脚下罗盘' },
-  { id: 'run',        tip: '原地跑，交替抬脚踩脚下罗盘' },
-  { id: 'jump',       tip: '向上跳，让鼻尖碰到高处罗盘' },
-  { id: 'squat',      tip: '蹲下，让髋部碰到低处罗盘' },
-  { id: 'armstretch', tip: '双臂水平平举，双手同时碰左右罗盘' },
-  { id: 'leftraise',  tip: '左臂上举，左手碰左上罗盘' },
-  { id: 'rightraise', tip: '右臂上举，右手碰右上罗盘' },
-  { id: 'bothraise',  tip: '双臂同时上举，双手碰上方两个罗盘' },
+  { id: 'walk',       tip: '1/8 原地走：左右脚交替抬起，踩脚下两个罗盘' },
+  { id: 'run',        tip: '2/8 原地跑：左右脚快速交替抬脚，踩脚下罗盘' },
+  { id: 'jump',       tip: '3/8 向上跳：双脚离地向上跳，让鼻尖碰高处罗盘' },
+  { id: 'squat',      tip: '4/8 深蹲：下蹲让髋部碰低处罗盘，再站起重复' },
+  { id: 'armstretch', tip: '5/8 双臂平举：两臂向两侧水平打开，双手同时碰左右罗盘' },
+  { id: 'leftraise',  tip: '6/8 左臂竖直上举过头顶（不要前划、不要侧平举），碰左上罗盘并保持 2 秒' },
+  { id: 'rightraise', tip: '7/8 右臂竖直上举过头顶（不要前划、不要侧平举），碰右上罗盘并保持 2 秒' },
+  { id: 'bothraise',  tip: '8/8 双臂同时竖直上举过头顶，双手碰上方两个罗盘' },
 ];
 
 function listTargets() {
@@ -155,7 +155,7 @@ async function connect() {
     var V = window.__V8 = {
       action: null, running: false, t0: 0, samples: 0, lmOk: 0, drawCalls: 0,
       mismatch: 0, expected: 0, inDraw: false, frameDraw: 0,
-      hits: [], minDist: 99, bestDist: 99, insideZone: 0, log: [], snap: null,
+      hits: [], minDist: 99, bestDist: 99, insideZone: 0, log: [], snap: null, frames: [],
     };
     window.__V8_ORIG_REWARD = rp.onReward;
     rp.onReward = function(info){
@@ -204,7 +204,7 @@ async function connect() {
 
     window.__V8_SET = function(action, tip, next){
       V.action = action; V.t0 = performance.now(); V.samples = 0; V.lmOk = 0;
-      V.drawCalls = 0; V.mismatch = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true;
+      V.drawCalls = 0; V.mismatch = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true; V.frames = [];
       if (MF.App.game) MF.App.game.state = 'idle';   // 冻结时间线，避免看门进入 paused 自带绘制
       rp.beginPhase(action, 60, 0.133);
       V.expected = (window.__QA_GROUPS[rp._activeGroup]||[]).length;
@@ -279,6 +279,8 @@ async function connect() {
         if (d < best) best = d;
       });
       if (best < V.minDist) V.minDist = best;
+      V.frames.push({ t: +((performance.now() - V.t0) / 1000).toFixed(2),
+        n: best < 99 ? +best.toFixed(3) : null, h: V.hits.length });
       if (rp._zoneInside) V.insideZone++;
       var sEl = document.getElementById('v8-s'), hEl = document.getElementById('v8-h'), dEl = document.getElementById('v8-d');
       if (sEl) sEl.textContent = '骨架33 ✓ 活动区' + (rp._zoneInside ? '内' : '外!');
@@ -299,12 +301,20 @@ async function connect() {
     const shots = [];
     const nShots = 4;
     for (let k = 0; k < nShots; k++) {
-      await sleep(Math.round(SEC * 1000 / nShots));
+      if (k === nShots - 1 && i + 1 < ACTIONS.length) {
+        // 提前 ~1 秒语音预告下一动作，减少反应时间吃掉采样窗口
+        await sleep(Math.round(SEC * 1000 / nShots / 2));
+        await c.ev(`(function(){var s=(MF.Actions&&MF.Actions.say(${JSON.stringify(ACTIONS[i + 1].id)}))||${JSON.stringify(ACTIONS[i + 1].id)};if(MF.Voice&&MF.Voice.speak)MF.Voice.speak('下一个动作：'+s,{priority:'high',rate:1.0});return true;})()`);
+        await sleep(Math.round(SEC * 1000 / nShots / 2));
+      } else {
+        await sleep(Math.round(SEC * 1000 / nShots));
+      }
       const snap = JSON.parse(await c.ev('window.__V8_SNAP()'));
       shots.push({ png: await c.shot(), snap, at: +(((k + 1) * SEC) / nShots).toFixed(1) });
     }
     const final = JSON.parse(await c.ev('window.__V8_SNAP()'));
     const hits = JSON.parse(await c.ev('JSON.stringify(window.__V8.hits)'));
+    const frames = JSON.parse(await c.ev('JSON.stringify(window.__V8.frames)'));
     // 选最佳帧：命中数多优先，其次最小归一距离
     const best = shots.slice().sort((x, y) => {
       if (y.snap.hits !== x.snap.hits) return y.snap.hits - x.snap.hits;
@@ -318,10 +328,11 @@ async function connect() {
       hitCount: hits.length, hits, minDist: final.minDist,
       insideZoneRatio: +(final.insideZone / Math.max(final.samples, 1)).toFixed(2),
       drawCalls: final.drawCalls, mismatch: final.mismatch, onlyActive,
-      bestShot: best, allShots: shots.map(s => s.snap),
+      bestShot: best, allShots: shots.map(s => s.snap), frames,
+      inEllipseFrames: frames.filter(f => f.n != null && f.n <= 1).length,
     };
     results.push(rec);
-    console.log(`  骨架 ${final.lmOk}/${final.samples} · 命中 ${hits.length} · 归一距离 ${final.minDist} · onlyActive=${onlyActive} (${final.drawCalls}/${final.required * final.samples}) · 活动区 ${rec.insideZoneRatio}`);
+    console.log(`  骨架 ${final.lmOk}/${final.samples} · 命中 ${hits.length} · 归一距离 ${final.minDist} · 进圈帧 ${rec.inEllipseFrames}/${frames.length} · onlyActive=${onlyActive} (${final.drawCalls}/${final.required * final.samples}) · 活动区 ${rec.insideZoneRatio}`);
   }
   await c.ev('window.__V8_STOP()');
   console.log('\n[ok] 调试浮层已关闭，产品回调与画布状态已恢复');

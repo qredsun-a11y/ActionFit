@@ -99,6 +99,17 @@ function listTargets() {
         await sleep(600);
       }
     }
+    // ★ 必须先等真人 33 点骨架再点校准：_startLevel 用 pose.lastLandmarks 调
+    //   RewardPoints.lockLayout()，空骨架会静默失败 → _layout=null → 八动作点位逐帧漂移
+    console.log(`[..] 等待真人 33 点骨架入镜后再点校准（最多 ${WAIT}s，请站镜头前 1.5~2m 全身入镜）…`);
+    let calLm = 0;
+    for (let i = 0; i < WAIT; i++) {
+      await sleep(1000);
+      calLm = Number(await ev("(function(){var p=MF.App&&MF.App.pose;return p&&p.lastLandmarks?p.lastLandmarks.length:0;})()"));
+      if (calLm === 33) { console.log('[ok] 校准前真人骨架 33 点已检出'); break; }
+      if (i % 10 === 9) console.log('[..]', i + 1 + 's lm=' + calLm);
+    }
+    if (calLm !== 33) throw new Error('校准前未检出真人 33 点骨架，拒绝进入关卡（会导致 _layout 锁定失败）');
     let calDisabled = true;
     for (let i = 0; i < 35; i++) {
       await sleep(400);
@@ -151,7 +162,10 @@ function listTargets() {
     if (i % 8 === 0) console.log('[..]', JSON.stringify(st));
   }
   console.log('[state]', JSON.stringify(st));
-  if (!(st.running && st.lm === 33 && st.ready && st.vis)) throw new Error('校准未完成');
+  if (!(st.running && st.lm === 33 && st.ready && st.vis && st.lay)) {
+    throw new Error('校准未完成或 _layout 未锁定（lockLayout 失败会导致八动作点位漂移）: ' + JSON.stringify(st));
+  }
+  console.log('[ok] _layout 已锁定，scale=' + await ev('MF.RewardPoints._scale'));
 
   await ev(`(function(){
     var a=MF.App,g=a.game,rp=MF.RewardPoints;
