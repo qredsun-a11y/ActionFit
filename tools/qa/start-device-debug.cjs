@@ -72,12 +72,12 @@ function listTargets() {
   // ★ 若 3D 角色未初始化（页面重载后停在首页/结算卡），必须走产品正常入口
   //   触发 _startLevel → _initAvatar3D；严禁在 pose.start() 前手动调 _initAvatar3D。
   let freshCal = false;
-  const glReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady());})()");
+  const glReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady())&&/20261224l/.test(location.href);})()");
   if (!glReady) {
     console.log('[..] 3D 角色未初始化，重载页面并走正常开始流程…');
     await send('Network.enable');
     try { await send('Network.setCacheDisabled', { cacheDisabled: false }); } catch (e) {}
-    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224k&redebug=' + Date.now() });
+    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224l&redebug=' + Date.now() });
     let pageOk = false;
     for (let i = 0; i < 40; i++) {
       await sleep(400);
@@ -151,7 +151,8 @@ function listTargets() {
       var a=MF.App,p=a.pose,g=MF.GLBAvatar,rp=MF.RewardPoints,lm=p&&p.lastLandmarks;
       return JSON.stringify({running:!!(p&&p.running),lm:lm?lm.length:0,
         ready:!!(g&&g.isReady&&g.isReady()),vis:!!(g&&g._visible),state:a.game&&a.game.state,
-        lay:rp&&rp._layout&&rp._layout.torsoBase,zd:lm?rp.zoneDelta(lm):null});
+        lay:rp&&rp._layout&&rp._layout.torsoBase,affine:rp&&rp._layout&&rp._layout.affine,
+        hasAffine:typeof (rp&&rp._ensureAffine)==='function',zd:lm?rp.zoneDelta(lm):null});
     })()`));
     if (st.state === 'playing') {
       await ev("(function(){MF.App.game.state='idle';return true;})()");
@@ -162,7 +163,7 @@ function listTargets() {
     if (i % 8 === 0) console.log('[..]', JSON.stringify(st));
   }
   console.log('[state]', JSON.stringify(st));
-  if (!(st.running && st.lm === 33 && st.ready && st.vis && st.lay)) {
+  if (!(st.running && st.lm === 33 && st.ready && st.vis && st.lay && st.hasAffine)) {
     throw new Error('校准未完成或 _layout 未锁定（lockLayout 失败会导致八动作点位漂移）: ' + JSON.stringify(st));
   }
   console.log('[ok] _layout 已锁定，scale=' + await ev('MF.RewardPoints._scale'));
@@ -205,6 +206,20 @@ function listTargets() {
     if(MF.Voice&&MF.Voice.speak)MF.Voice.speak('调试开始，请站进活动区域',{priority:'high',rate:1.0});
     return true;
   })()`);
+
+  // 仿射由模型 ready 后首次绘制惰性冻结（_affine → _ensureAffine），故必须在 HUD 绘制启动后校验
+  let aff = null;
+  for (let i = 0; i < 20; i++) {
+    await sleep(300);
+    aff = await ev("(function(){var a=MF.RewardPoints._layout&&MF.RewardPoints._layout.affine;return a?JSON.stringify(a):null;})()");
+    if (aff) break;
+  }
+  aff = aff ? JSON.parse(aff) : null;
+  const affOk = aff && ['ax','ay','tx','ty'].every(k => Number.isFinite(aff[k]))
+    && (Math.abs(aff.ax - 1) > 1e-4 || Math.abs(aff.ay - 1) > 1e-4
+        || Math.abs(aff.tx) > 1e-4 || Math.abs(aff.ty) > 1e-4);
+  if (!affOk) throw new Error('校准后仿射映射未冻结或退化: ' + JSON.stringify(aff));
+  console.log('[ok] 仿射映射已冻结 affine=' + JSON.stringify(aff));
 
   await sleep(600);
   const shot = (await send('Page.captureScreenshot', { format: 'png' })).data;

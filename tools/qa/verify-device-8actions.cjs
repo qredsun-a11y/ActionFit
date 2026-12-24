@@ -22,7 +22,7 @@ const http = require('http');
 const WebSocket = require('ws');
 
 const PORT = 19222;
-const VER = '20261224k';
+const VER = '20261224l';
 const OUT_DIR = path.join(__dirname, 'screen-captures');
 const OUT_PNG = path.join(OUT_DIR, 'device-8actions-rewards.png');
 const OUT_JSON = path.join(OUT_DIR, 'device-8actions-rewards.json');
