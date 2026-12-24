@@ -49,8 +49,8 @@ const ACTIONS = ALL_ACTIONS.filter((a) => RETRY_KEYS.indexOf(a.key) >= 0);
 
 // 与 js/reward-points.js 的 POINTS 保持同步（2026-12-22 镜像统一：真人系左负右正）
 const POINTS = [
-  { id: 'leftUpper',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
-  { id: 'rightUpper', anchor: 'model',  joint: 16,         dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  { id: 'leftUpper',  anchor: 'model',  joint: 15,         dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, side: 'L' },
+  { id: 'rightUpper', anchor: 'model',  joint: 16,         dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, side: 'R' },
   { id: 'bothLeftUp',  anchor: 'model',  joint: 15,         dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050 },
   { id: 'bothRightUp', anchor: 'model',  joint: 16,         dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
   { id: 'leftSide',   anchor: 'torso',  joint: 15,         dx: -0.200, dy: -0.054, rx: 0.070, ry: 0.060 },

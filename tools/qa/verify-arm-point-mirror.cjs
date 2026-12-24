@@ -124,16 +124,26 @@ const RIGHT_UP = actionLm([[16, -0.06, -0.20], [14, -0.03, -0.10]]);
     'j15=' + fmt(jm.j15) + ' j16=' + fmt(jm.j16) + ' sideOk=' + jm.sideOk);
 
   // 静态校验产品点位定义：成对点位必须「左负右正」
-  const src = await ev(`fetch('js/reward-points.js?v=20261222i').then(r=>r.text())`);
+  // ★ 2026-12-24 单臂上举改 raisedHandScreen(side) 自适应锚，左右由 side 与投影共同保证
+  const src = await ev(`fetch('js/reward-points.js?v=20261224k').then(r=>r.text())`);
   const getDx = (id) => {
     const m = src.match(new RegExp("id: '" + id + "'[^\\n]*dx:\\s*([+-]?[0-9.]+)"));
     return m ? parseFloat(m[1]) : NaN;
   };
-  const pairOk = getDx('leftUpper') < 0 && getDx('rightUpper') > 0
+  const getSide = (id) => {
+    const m = src.match(new RegExp("id: '" + id + "'[^\\n]*side:\\s*'([LR])'"));
+    return m ? m[1] : null;
+  };
+  const rh = await ev(`(function(){
+    var g=MF.GLBAvatar; return g && g.raisedHandScreen ? {L:g.raisedHandScreen('L'),R:g.raisedHandScreen('R')} : null;
+  })()`);
+  const raiseOk = getSide('leftUpper') === 'L' && getSide('rightUpper') === 'R'
+    && !!(rh && rh.L && rh.R && rh.L.x < 0.5 && rh.R.x > 0.5 && rh.L.x < rh.R.x);
+  const pairOk = raiseOk
     && getDx('bothLeftUp') < 0 && getDx('bothRightUp') > 0
     && getDx('leftSide') < 0 && getDx('rightSide') > 0;
   chk('手臂成对点位遵循「左负右正」镜像系', pairOk,
-    `leftUpper=${getDx('leftUpper')} rightUpper=${getDx('rightUpper')} leftSide=${getDx('leftSide')} rightSide=${getDx('rightSide')}`);
+    `raiseL=${rh && rh.L && rh.L.x.toFixed(3)} raiseR=${rh && rh.R && rh.R.x.toFixed(3)} leftSide=${getDx('leftSide')} rightSide=${getDx('rightSide')}`);
 
   const realErrors = errors.filter(e => !/favicon|Failed to load resource/i.test(e));
   chk('页面无运行时异常', realErrors.length === 0, realErrors.slice(0, 2).join(' | '));

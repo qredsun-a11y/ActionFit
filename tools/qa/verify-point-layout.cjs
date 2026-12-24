@@ -49,9 +49,9 @@ const GEO = {
 //             与 landmarkScreen() 同源，保证画面点位置 == 模型手腕可达位置。
 // ★ 镜像（2026-12-22）：统一真人镜像系「左负右正」，与 js/reward-points.js 同步。
 const POINTS = [
-  // 上举四类（2026-12-22 改 model 锚，向模型中心收拢）：见 eval-arm-model-points.cjs
-  { id: 'leftUpper',  anchor: 'model',  joint: 'LW',   dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
-  { id: 'rightUpper', anchor: 'model',  joint: 'RW',   dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  // 单臂上举两类（2026-12-24 改 raisedHandScreen(side) 自适应锚，dx/dy 为相对纯上举落点的偏移）
+  { id: 'leftUpper',  anchor: 'model',  joint: 'LW',   dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, side: 'L' },
+  { id: 'rightUpper', anchor: 'model',  joint: 'RW',   dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, side: 'R' },
   { id: 'bothLeftUp',  anchor: 'model',  joint: 'LW',   dx: -0.150, dy: -0.200, rx: 0.075, ry: 0.050 },
   { id: 'bothRightUp', anchor: 'model',  joint: 'RW',   dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
   // 展臂平举：腕到体侧外。必须够外，否则站着（手贴身）就已命中。
@@ -98,8 +98,12 @@ const SCALE_MIN = 0.7, SCALE_MAX = 2.8;
 
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function scaleOf(th) { return clamp(th / REF_TORSO_H, SCALE_MIN, SCALE_MAX); }
+// ★ 2026-12-24 单臂上举自适应锚在 540×1080 参考取景下的等效躯干相对坐标
+const RAISE_REF = { L: { dx: -0.135, dy: -0.142 }, R: { dx: 0.132, dy: -0.142 } };
 function anchorOf(p) {
-  if (p.anchor === 'model') return MODEL_BASE;
+  if (p.anchor === 'model') return p.side
+    ? { x: MODEL_BASE.x + RAISE_REF[p.side].dx, y: MODEL_BASE.y + RAISE_REF[p.side].dy }
+    : MODEL_BASE;
   return p.anchor === 'ground' ? GROUND : BASE;
 }
 
@@ -117,7 +121,7 @@ function scaleFor(p, s, a) {
 /** 与 reward-points.js 的 _pointPos 同源 */
 function pointPos(p, s) {
   const a = anchorOf(p);
-  const sp = scaleFor(p, s, a);
+  const sp = p.side ? 1 : scaleFor(p, s, a);
   return {
     x: a.x + p.dx * sp, y: a.y + p.dy * sp,
     rx: p.rx * sp, ry: p.ry * sp, s: sp,

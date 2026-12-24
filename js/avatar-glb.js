@@ -1959,6 +1959,41 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     return { x: (p.x + 1) / 2, y: (1 - p.y) / 2 };
   },
 
+  /**
+   * ★ 纯上举目标落点（2026-12-24）：按模型自身臂长推算「手臂竖直上举时手腕的屏幕位置」。
+   * 与 landmarkScreen() 同源投影，但只取骨骼长度与固定上举方向，不受当前手臂姿态影响：
+   *   - 点位随相机取景/模型大小自适应，消除固定屏幕常量的跨机型漂移；
+   *   - 奖励区正对「纯上举」手腕，玩家抬手即命中，无需上举后再向前划。
+   * @param {'L'|'R'} side 屏幕侧：L=屏幕左（真人左臂→模型右臂），R=屏幕右
+   * @returns {{x:number,y:number,span:number}|null} span=上举臂展的屏幕归一化投影长度
+   */
+  raisedHandScreen(side) {
+    if (!this._ready || !this._camera || !this._model) return null;
+    const isL = side === 'L';
+    const arm = this._bones[isL ? 'mixamorigRightArm' : 'mixamorigLeftArm'];
+    const fore = this._bones[isL ? 'mixamorigRightForeArm' : 'mixamorigLeftForeArm'];
+    const hand = this._bones[isL ? 'mixamorigRightHand' : 'mixamorigLeftHand'];
+    if (!arm || !fore || !hand) return null;
+    this._model.updateMatrixWorld(true);
+    const s = arm.getWorldPosition(new THREE.Vector3());
+    const e = fore.getWorldPosition(new THREE.Vector3());
+    const w = hand.getWorldPosition(new THREE.Vector3());
+    const len = s.distanceTo(e) + e.distanceTo(w);
+    if (!(len > 0.01)) return null;
+    // 纯上举略向外倾 ~12°，与真机「手臂上举」姿态一致；0.92 补偿肘微屈
+    const dir = new THREE.Vector3(isL ? -0.20 : 0.20, 0.98, 0).normalize();
+    const tip = s.clone().addScaledVector(dir, len * 0.92);
+    const ps = s.clone().project(this._camera);
+    const pt = tip.clone().project(this._camera);
+    const out = {
+      x: (pt.x + 1) / 2,
+      y: (1 - pt.y) / 2,
+      span: Math.hypot((pt.x - ps.x) / 2, (pt.y - ps.y) / 2),
+    };
+    return (Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.span) && out.span > 0)
+      ? out : null;
+  },
+
   _startLoop() {
     if (this._raf) return;
     let retryTick = 0;

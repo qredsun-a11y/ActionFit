@@ -29,6 +29,8 @@
   //   只在单一距离成立（2026-12-21 真机：torsoH=0.221 时 5/8 动作够不到点）。
   const REF_TORSO_H = 0.133;
   const SCALE_MIN = 0.7, SCALE_MAX = 2.8;
+  // ★ 单臂上举锚参考臂展（540×1080 舞台取景下 GLBAvatar.raisedHandScreen().span）
+  const REF_ARM_SPAN = 0.104;
 
   // ★ 活动区域（2026-12-21 矩形 → 2026-12-22 模型站位椭圆）
   //   判定仍在真人骨架系（真人双踝中点贴地、不受踏步/下蹲/跳跃影响），
@@ -74,13 +76,14 @@
    * 校验脚本：tools/qa/verify-point-layout.cjs（离线，零浏览器零真人）。
    */
   const POINTS = [
-    // ── 单手举类（2026-12-22 改 model 锚，向模型中心/手腕收拢）────────────
-    //   昨天真机同步采集的模型投影：模型躯干中心 (0.499,0.429)，单手举时
-    //   手腕落在 dx≈-0.164/+0.135、dy≈-0.115/-0.177；站立时 dy≈+0.034。
-    //   旧真人系点被 scale≈1.7 放大到 dy=-0.36（模型头顶上方）→ 视觉与判定脱节。
-    //   新点贴合模型手腕且 ry 收紧保证站立不误触（昨天 4 动作 still 全零误触）。
-    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'model', joint: J.LW,   dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055, label: '左上点' },
-    { id: 'rightUpper', group: 'rightUpper', anchor: 'model', joint: J.RW,   dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050, label: '右上点' },
+    // ── 单手举类（2026-12-24 改为「模型纯上举落点」自适应锚）────────────
+    //   旧版锚在躯干中心 + 固定屏幕常量 dx/dy，点偏向「上举后再向前划」的手腕位置：
+    //   纯上举时模型手腕更靠内/更高，落在椭圆外；且屏幕常量随取景跨机型漂移。
+    //   现改由 GLBAvatar.raisedHandScreen(side) 按模型自身臂长推算纯上举手腕目标，
+    //   rx/ry 按投影臂展等比缩放（REF_ARM_SPAN=0.104）→ 抬手即命中，无需前划。
+    //   dx/dy 是相对该目标的小偏移；模型未就绪时回退到参考取景等效坐标。
+    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'model', joint: J.LW, dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, label: '左上点', side: 'L' },
+    { id: 'rightUpper', group: 'rightUpper', anchor: 'model', joint: J.RW, dx: 0, dy: 0.006, rx: 0.085, ry: 0.060, label: '右上点', side: 'R' },
 
     // ── 双手举类：模型投影系定点，双侧点向模型中心收拢 ──────────────────
     //   动作帧模型手腕相对躯干中心 dx=-0.121 / +0.091、dy=-0.238 / -0.215；
@@ -489,9 +492,25 @@
     _pointPos(p, lm) {
       // 摄像头刚启动尚未吐出首帧骨架时 lastLandmarks 可能为 null，直接返回避免抛错打断渲染。
       if (!lm) return null;
+      const lay = this._layout;
+      // ★ 单臂上举：锚「模型纯上举手腕目标」，随模型投影臂展等比缩放。
+      //   目标由骨骼长度推算、不随当前手臂姿态变化，因此点位固定、手臂去够点。
+      if (p.anchor === 'model' && p.side) {
+        const a = MF.GLBAvatar;
+        const rh = (a && typeof a.raisedHandScreen === 'function' && a.isReady && a.isReady())
+          ? a.raisedHandScreen(p.side) : null;
+        if (rh && finitePt(rh) && Number.isFinite(rh.span) && rh.span > 0) {
+          const sp = clamp(rh.span / REF_ARM_SPAN, 0.7, 1.4);
+          return { x: rh.x + (p.dx || 0) * sp, y: rh.y + (p.dy || 0) * sp, s: sp };
+        }
+        // 模型未就绪：退回参考取景下的等效躯干相对坐标（离线 fixture / 校准前不炸）
+        const fb = this._modelTorsoBase() || (lay && lay.modelTorsoBase) || this._torsoBase(lm);
+        if (!fb) return null;
+        const fx = p.side === 'L' ? -0.135 : 0.132;
+        return { x: fb.x + fx + (p.dx || 0), y: fb.y - 0.148 + (p.dy || 0), s: 1 };
+      }
       // ★ 固定布局：有 _layout 时锚点读校准锁定值，八动作期间绝对不动；
       //   无 _layout（未校准/离线 fixture）时回退到逐帧计算，保持旧行为兼容。
-      const lay = this._layout;
       // ★ model 锚点必须逐帧跟随【当前帧模型躯干中心】，不能用 lockLayout 锁定的静态值：
       //   模型根 y 随重心/下蹲浮动（ROOT_Y_GAIN=0.60），动作帧躯干中心可漂移 ~0.04，
       //   锁死基准会让手腕相对点上下错位（ry=0.05 时直接够不到）。

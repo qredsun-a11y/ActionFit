@@ -53,14 +53,14 @@ const chk = (name, ok, detail) => {
     const toLm = f => f.p.map(q => ({ x: q[0], y: q[1], z: q[2], visibility: q[3] }));
     const rpSrc = fs.readFileSync(path.join(__dirname, '../../js/reward-points.js'), 'utf8');
     const pts = [];
-    const re = /\{\s*id:\s*'(\w+)'\s*,\s*group:\s*'(\w+)'\s*,\s*anchor:\s*'(\w+)'\s*,\s*joint:\s*(?:J\.)?(\w+)\s*,\s*dx:\s*([+-]?[\d.]+)\s*,\s*dy:\s*([+-]?[\d.]+)\s*,\s*rx:\s*([\d.]+)\s*,\s*ry:\s*([\d.]+)/g;
+    const re = /\{\s*id:\s*'(\w+)'\s*,\s*group:\s*'(\w+)'\s*,\s*anchor:\s*'(\w+)'\s*,\s*joint:\s*(?:J\.)?(\w+)\s*,\s*dx:\s*([+-]?[\d.]+)\s*,\s*dy:\s*([+-]?[\d.]+)\s*,\s*rx:\s*([\d.]+)\s*,\s*ry:\s*([\d.]+)(?:[^}]*?\bside:\s*'([LR])')?/g;
     let pm;
     const JIDX = { NOSE: 0, LS: 11, RS: 12, LE: 13, RE: 14, LW: 15, RW: 16,
       LH: 23, RH: 24, LK: 25, RK: 26, LA: 27, RA: 28 };
     while ((pm = re.exec(rpSrc))) {
       const jk = pm[4];
       pts.push({ id: pm[1], anchor: pm[3], joint: JIDX[jk] != null ? JIDX[jk] : jk,
-        dx: +pm[5], dy: +pm[6], rx: +pm[7], ry: +pm[8] });
+        dx: +pm[5], dy: +pm[6], rx: +pm[7], ry: +pm[8], side: pm[9] || null });
     }
     const payload = {
       stand: standFrames.map(toLm),

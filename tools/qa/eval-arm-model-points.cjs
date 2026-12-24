@@ -11,8 +11,9 @@ const path = require('path');
 const FIXDIR = path.join(__dirname, 'fixtures');
 
 const CAND = {
-  leftUpper:   { dx: -0.150, dy: -0.140, rx: 0.075, ry: 0.055 },
-  rightUpper:  { dx:  0.140, dy: -0.175, rx: 0.075, ry: 0.050 },
+  // 2026-12-24 单臂上举改 raisedHandScreen(side) 自适应锚，此处为参考取景等效坐标
+  leftUpper:   { dx: -0.135, dy: -0.142, rx: 0.085, ry: 0.060 },
+  rightUpper:  { dx:  0.132, dy: -0.142, rx: 0.085, ry: 0.060 },
   bothLeftUp:  { dx: -0.125, dy: -0.225, rx: 0.075, ry: 0.050 },
   bothRightUp: { dx:  0.100, dy: -0.210, rx: 0.075, ry: 0.050 },
 };
@@ -40,7 +41,10 @@ for (const act of ACTS) {
   const base = j.frames[0].anchor.torsoBase; // 固定布局：模型躯干中心
   data[act] = {
     action: j.frames.filter(f => f.t >= aFrom && f.t <= aTo && f.proj),
-    stand: j.frames.filter(f => f.still && f.proj),
+    // 排除「真人已站定、模型投影尚未收敛」的坏帧（如 bothraise t=18118 模型手仍在肩高）
+    stand: j.frames.filter(f => f.still && f.proj && f.proj.shoulderMid &&
+      Math.abs(f.p[15][1] - f.p[11][1]) > 0.02 && Math.abs(f.p[16][1] - f.p[12][1]) > 0.02 &&
+      f.proj.LW.y > f.proj.shoulderMid.y + 0.02 && f.proj.RW.y > f.proj.shoulderMid.y + 0.02),
     base,
   };
 }

@@ -172,12 +172,21 @@ function pointScale(p, base, forcedScale) {
 }
 
 // ── 点位位置（产品 _pointPos 同源，锁定布局）────────────────────────────────
+// ★ 2026-12-24 单臂上举自适应锚在 540×1080 参考取景下的等效躯干相对坐标，
+//   与 GLBAvatar.raisedHandScreen(side) + 产品 dy 偏移一致（离线 L2 复算用）。
+const RAISE_REF = { L: { dx: -0.135, dy: -0.142 }, R: { dx: 0.132, dy: -0.142 } };
+
 function pointPos(p, lay, f) {
   // model 锚点逐帧跟随当前帧模型躯干中心（与产品 _pointPos 一致，抗根 y 浮动）
   const base = p.anchor === 'model'
     ? ((f && f.anchor && f.anchor.torsoBase) || lay.modelTorsoBase || lay.torsoBase)
     : (p.anchor === 'ground' ? lay.groundBase : lay.torsoBase);
   if (!base) return null;
+  if (p.anchor === 'model' && p.side) {
+    const ref = RAISE_REF[p.side];
+    return { x: base.x + ref.dx + (p.dx || 0), y: base.y + ref.dy + (p.dy || 0),
+      s: 1, rx: p.rx, ry: p.ry };
+  }
   const s = pointScale(p, base, lay.scale);
   return { x: base.x + p.dx * s, y: base.y + p.dy * s, s, rx: p.rx, ry: p.ry };
 }

@@ -31,13 +31,13 @@ const ACT_MAP = {
 // ── 直接从产品源码提取点位定义，杜绝 QA 副本漂移 ─────────────────────────────
 function parsePoints(src) {
   const out = [];
-  const re = /\{\s*id:\s*'([^']+)',\s*group:\s*'[^']+',\s*anchor:\s*'([^']+)',\s*joint:\s*(J\.\w+|'[^']+'),\s*dx:\s*([-\d.]+),\s*dy:\s*([-\d.]+),\s*rx:\s*([-\d.]+),\s*ry:\s*([-\d.]+)/g;
+  const re = /\{\s*id:\s*'([^']+)',\s*group:\s*'[^']+',\s*anchor:\s*'([^']+)',\s*joint:\s*(J\.\w+|'[^']+'),\s*dx:\s*([-\d.]+),\s*dy:\s*([-\d.]+),\s*rx:\s*([-\d.]+),\s*ry:\s*([-\d.]+)(?:[^}]*?\bside:\s*'([LR])')?/g;
   let m;
   while ((m = re.exec(src))) {
     out.push({
       id: m[1], anchor: m[2],
       joint: m[3].startsWith('J.') ? m[3].slice(2) : m[3].replace(/'/g, ''),
-      dx: +m[4], dy: +m[5], rx: +m[6], ry: +m[7],
+      dx: +m[4], dy: +m[5], rx: +m[6], ry: +m[7], side: m[8] || null,
     });
   }
   return out;
