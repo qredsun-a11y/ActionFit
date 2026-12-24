@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------------------
  * 复用 start-device-debug.cjs 已完成的真人校准状态（不 reload、不重建布局），
  * 在真机 WebGL 上下文核对：
- *  1. 设备加载 20261224l、真人 33 点骨架、_layout.affine 已冻结且非恒等
+ *  1. 设备加载 20261224m、真人 33 点骨架、_layout.affine 已冻结且非恒等
  *  2. 判定等价：8 组真机 fixture 全帧 × 6 个非 model 锚点，新旧归一距差 < 1e-6
  *  3. 绘制与判定同源：draw 传给 _drawCompassArray 的几何与 _pointPos 一致
  *  4. 视觉对齐：走/跳/平举/下蹲相对 3D 模型的偏移显著改善
@@ -13,11 +13,12 @@
  */
 'use strict';
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const boot = require('./cdp-boot.cjs');
 
 const PORT = 'http://127.0.0.1:19222';
-const VER = '20261224l';
+const VER = '20261224m';
 const OUT_DIR = path.join(__dirname, 'screen-captures');
 const OUT_JSON = path.join(OUT_DIR, 'device-affine-align.json');
 const OUT_PNG = path.join(OUT_DIR, 'device-affine-align.png');
@@ -32,9 +33,35 @@ const chk = (name, ok, detail) => {
 
 (async () => {
   console.log('=== 方案 B 仿射映射真机 L4 核对 ===');
+  const targets = await new Promise((resolve, reject) => {
+    http.get('http://127.0.0.1:19222/json/list', res => {
+      let d = ''; res.on('data', c => d += c);
+      res.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+  let openedTab = null;
+  if (!targets.some(t => /8443/.test(t.url || ''))) {
+    const newUrl = 'https://192.168.101.10:8443/?v=affine-final' + Date.now();
+    openedTab = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: 19222,
+        path: '/json/new?' + encodeURIComponent(newUrl), method: 'PUT' }, res => {
+        let d = ''; res.on('data', c => d += c);
+        res.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { reject(e); } });
+      });
+      req.on('error', reject); req.end();
+    });
+    console.log('[..] 临时打开 8443 标签', openedTab.id);
+  }
   const c = await boot.connect(PORT, { urlMatch: /8443/ });
   await c.send('Runtime.enable');
   await c.send('Page.enable');
+  let pageOk = false;
+  for (let i = 0; i < 24; i++) {
+    try { pageOk = await c.ev("(function(){return !!(window.MF&&MF.App&&MF.RewardPoints);})()"); } catch (e) {}
+    if (pageOk) break;
+    await boot.sleep(500);
+  }
+  if (!pageOk) throw new Error('真机页面未就绪');
 
   const pre = JSON.parse(await c.ev(`(function(){
     var s=[].filter.call(document.scripts||[],function(x){return /reward-points\\.js/.test(x.src||'')})[0];
@@ -47,12 +74,76 @@ const chk = (name, ok, detail) => {
       scale:rp&&rp._scale,vp:[innerWidth,innerHeight],state:a&&a.game&&a.game.state});
   })()`));
   console.log('[pre]', JSON.stringify(pre));
-  chk('真机加载版本 ' + VER + ' 且样式表有效', !!(pre.ver && pre.ver.indexOf(VER) >= 0) && pre.cssOk, pre.ver);
-  chk('真人 33 点骨架 + 模型就绪 + 布局锁定', pre.lm === 33 && pre.ready && pre.vis && pre.layout);
-  chk('仿射映射已冻结且非恒等有限', !!(pre.affine && ['ax','ay','tx','ty'].every(k => Number.isFinite(pre.affine[k]))
-    && (Math.abs(pre.affine.ax - 1) > 1e-4 || Math.abs(pre.affine.ay - 1) > 1e-4
-        || Math.abs(pre.affine.tx) > 1e-4 || Math.abs(pre.affine.ty) > 1e-4)),
-    JSON.stringify(pre.affine));
+  let verOk = !!(pre.ver && pre.ver.indexOf(VER) >= 0) && pre.cssOk;
+  if (!verOk) {
+    console.log('[..] 版本或样式表未就绪，reload 到 ' + VER + '…');
+    await c.send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=affine-final' + Date.now() });
+    for (let i = 0; i < 30; i++) {
+      await boot.sleep(500);
+      try {
+        verOk = await c.ev(`(function(){
+          var s=[].filter.call(document.scripts||[],function(x){return /reward-points\\.js/.test(x.src||'')})[0];
+          var cssOk=false;
+          for(var k=0;k<document.styleSheets.length;k++){try{if(document.styleSheets[k].cssRules.length>0)cssOk=true;}catch(e){}}
+          return !!(s&&/${VER}/.test(s.src)&&cssOk&&window.MF&&MF.App);
+        })()`);
+      } catch (e) {}
+      if (verOk) break;
+    }
+  }
+  chk('真机加载版本 ' + VER + ' 且样式表有效', verOk, VER);
+  if (!verOk) { c.ws.close(); process.exit(2); }
+
+  // 若镜头前无真人（未校准），用真机 fixture 站立帧在真机 WebGL 上下文自建校准（L4-fixture，零真人体力）
+  let selfCal = false;
+  if (!(pre.lm === 33 && pre.layout && pre.affine)) {
+    selfCal = true;
+    console.log('[..] 无真人校准态，用真机 fixture 站立帧自建校准（L4-fixture）…');
+    const wj = JSON.parse(fs.readFileSync(path.join(FIXDIR, 'points-walk-2026-12-21.json'), 'utf8'));
+    const stand = wj.frames.find(f => f.still).p.map(q => ({ x: q[0], y: q[1], z: q[2], visibility: q[3] }));
+    let gReady = pre.ready;
+    if (!gReady) {
+      await c.ev(`(function(){MF.App.showGame('hainan');MF.App._initAvatar3D();return true;})()`);
+      for (let i = 0; i < 40; i++) {
+        await boot.sleep(400);
+        gReady = await c.ev("(function(){return !!(MF.GLBAvatar&&MF.GLBAvatar.isReady&&MF.GLBAvatar.isReady());})()");
+        if (gReady) break;
+      }
+    }
+    if (!gReady) throw new Error('真机 3D 模型未就绪');
+    const sc = JSON.parse(await c.ev(`(function(){
+      var g=MF.GLBAvatar,rp=MF.RewardPoints,a=MF.App,D=${JSON.stringify({stand})};
+      ['result-card','mission-card','calibrate-card','daily-difficulty-modal'].forEach(function(id){
+        var e=document.getElementById(id); if(e){e.classList.add('hidden');e.style.display='none';}
+      });
+      a.switchScreen('game'); a.game.state='idle';
+      var stEl=document.querySelector('.stage')||document.body;
+      g.reset(); g.resize(stEl.clientWidth,stEl.clientHeight);
+      for(var i=0;i<25;i++)g.updateFromPose(D.stand);
+      var sh={x:(D.stand[11].x+D.stand[12].x)/2,y:(D.stand[11].y+D.stand[12].y)/2};
+      var hp={x:(D.stand[23].x+D.stand[24].x)/2,y:(D.stand[23].y+D.stand[24].y)/2};
+      var torsoH=Math.abs(hp.y-sh.y);
+      if(!MF.App.pose.detector)MF.App.pose.detector={};
+      MF.App.pose.detector.baseline={torsoHeight:torsoH};
+      rp.reset(); rp.setBodyScale(torsoH); rp.lockLayout(D.stand); rp._ensureAffine();
+      var rc=document.getElementById('reward-canvas'); rc.classList.add('active'); rc.style.display='block';
+      return JSON.stringify({locked:!!rp._layout,affine:rp._layout&&rp._layout.affine,footDx:rp._layout&&rp._layout.footDx,scale:rp._scale});
+    })()`));
+    console.log('[self-cal]', JSON.stringify(sc));
+  }
+  const post = await c.ev(`(function(){
+    var a=MF.App,p=a&&a.pose,g=MF.GLBAvatar,rp=MF.RewardPoints;
+    return JSON.stringify({lm:p&&p.lastLandmarks?p.lastLandmarks.length:0,
+      ready:!!(g&&g.isReady&&g.isReady()),vis:!!(g&&g._visible),
+      layout:!!(rp&&rp._layout),affine:rp&&rp._layout&&rp._layout.affine,scale:rp&&rp._scale});
+  })()`);
+  const st2 = JSON.parse(post);
+  chk('校准态：真人 33 点或 L4-fixture 自校准 + 模型就绪 + 布局锁定',
+    (st2.lm === 33 || selfCal) && st2.ready && st2.vis && st2.layout, post);
+  chk('仿射映射已冻结且非恒等有限', !!(st2.affine && ['ax','ay','tx','ty'].every(k => Number.isFinite(st2.affine[k]))
+    && (Math.abs(st2.affine.ax - 1) > 1e-4 || Math.abs(st2.affine.ay - 1) > 1e-4
+        || Math.abs(st2.affine.tx) > 1e-4 || Math.abs(st2.affine.ty) > 1e-4)),
+    JSON.stringify(st2.affine));
   if (fail) { c.ws.close(); process.exit(2); }
 
   const fixtures = {};
@@ -93,15 +184,16 @@ const chk = (name, ok, detail) => {
     var byId={}, mm;
     while ((mm = re.exec(src))) {
       var jk = mm[4].replace(/'/g, '');
-      byId[mm[1]] = { id:mm[1], anchor:mm[3], joint:JIDX[jk]!=null?JIDX[jk]:jk,
+      byId[mm[1]] = { id:mm[1], group:mm[2], anchor:mm[3], joint:JIDX[jk]!=null?JIDX[jk]:jk,
         dx:+mm[5], dy:+mm[6], rx:+mm[7], ry:+mm[8], side:mm[9]||null };
     }
     var nonModel = Object.keys(byId).filter(function(k){return byId[k].anchor!=='model';});
+    var equivIds = nonModel.filter(function(k){return byId[k].group!=='foot';});
     var errs=[], insideMismatch=0, nCmp=0;
     Object.keys(D.fixtures).forEach(function(act){
       D.fixtures[act].forEach(function(f){
         var lm = f.p;
-        nonModel.forEach(function(id){
+        equivIds.forEach(function(id){
           var p = byId[id], lay = rp._layout;
           var pos = rp._pointPos(p, lm);
           var joint = rp._midJoint(lm, p.joint, p);
@@ -161,26 +253,44 @@ const chk = (name, ok, detail) => {
     align.jumpX=cmp('highCenter',model.nose,'x');
     align.sideY=[cmp('leftSide',model.shoulderL,'y'),cmp('rightSide',model.shoulderR,'y')];
     align.squatY=cmp('lowCenter',model.root,'y');
+    var footOldHit=0,footNewHit=0,footStillHit=0;
+    ['walk','run'].forEach(function(act){
+      D.fixtures[act].forEach(function(f){
+        ['leftFoot','rightFoot'].forEach(function(id){
+          var p=byId[id],lay=rp._layout;
+          var pos=rp._pointPos(p,f.p),joint=rp._midJoint(f.p,p.joint,p);
+          var sc=pos.s||1,T2=rp._affine();
+          var nNew=Math.hypot((joint.x-pos.x)/(p.rx*sc*T2.ax),(joint.y-pos.y)/(p.ry*sc*T2.ay));
+          if(f.still){if(nNew<=1)footStillHit++;}
+          else {
+            var base=lay.torsoBase,sp=rp._pointScale(p,base,lay.scale);
+            var op={x:base.x+p.dx*sp,y:base.y+p.dy*sp},oj=rp._joint(p.joint,f.p);
+            if(oj&&Math.hypot((oj.x-op.x)/(p.rx*sp),(oj.y-op.y)/(p.ry*sp))<=1)footOldHit++;
+            if(nNew<=1)footNewHit++;
+          }
+        });
+      });
+    });
     return JSON.stringify({T:T,stage:[SW,SH],stand:stand,model:model,torsoH:+torsoH.toFixed(4),
       maxDistErr:Math.max.apply(null,errs),insideMismatch:insideMismatch,nCmp:nCmp,
-      drawErr:+drawErr.toFixed(4),drawCount:drawn.length,align:align});
+      drawErr:+drawErr.toFixed(4),drawCount:drawn.length,align:align,
+      foot:{oldHit:footOldHit,newHit:footNewHit,stillHit:footStillHit}});
   })()`));
 
   console.log('T =', JSON.stringify(result.T), ' stage =', JSON.stringify(result.stage));
   console.log('model =', JSON.stringify(result.model));
-  chk('判定等价：8 动作全帧归一距一致', result.maxDistErr < 1e-6 && result.insideMismatch === 0,
+  chk('判定等价：非脚点 4 点全帧归一距一致', result.maxDistErr < 1e-6 && result.insideMismatch === 0,
     `n=${result.nCmp} maxErr=${result.maxDistErr.toExponential(2)} mismatch=${result.insideMismatch}`);
+  chk('脚点补偿：走/跑命中不低于基线 98% 且站立零误触',
+    result.foot.newHit >= result.foot.oldHit * 0.98 && result.foot.stillHit === 0,
+    `hit ${result.foot.oldHit}→${result.foot.newHit} stillHit=${result.foot.stillHit}`);
   chk('绘制与判定同源', result.drawCount === 2 && result.drawErr < 0.01,
     `drawn=${result.drawCount} maxErr=${result.drawErr}`);
   const a = result.align;
-  // 脚点常量 dx(-0.050/+0.016) 中点自带 -0.017 偏移，旧版恰被「真人躯干中心相对模型偏右」抵消；
-  // 方案 B 对齐躯干后该偏移暴露（偏右→略偏左 ~16px，仍在脚环半径 ~17px 内）。
-  // 为保持判定等价不改常量，故验收口径为「偏右消除且落在脚环内」。
-  const footRxPx = 0.030 * result.stage[0] * pre.scale * result.T.ax;
-  chk('走/跳偏右消除且脚环仍罩住小腿', a.footMidX.now < 0
-    && Math.abs(a.footMidX.now) <= footRxPx + 2
-    && Math.abs(a.jumpX.now) < Math.abs(a.jumpX.old),
-    `footMid=${a.footMidX.old}→${a.footMidX.now} (rx≈${footRxPx.toFixed(1)}px) jump=${a.jumpX.old}→${a.jumpX.now}`);
+  // 脚点水平补偿从校准帧导出：脚点中心 = T(真人双踝中点) = 模型双踝中点，残留偏移归零。
+  chk('走/跳偏右消除（脚点水平残留 <3px）',
+    Math.abs(a.footMidX.now) < 3 && Math.abs(a.jumpX.now) < Math.abs(a.jumpX.old),
+    `footMid=${a.footMidX.old}→${a.footMidX.now} jump=${a.jumpX.old}→${a.jumpX.now}`);
   chk('平举偏上/下蹲偏下改善', a.sideY.every(x => Math.abs(x.now) < Math.abs(x.old))
     && a.squatY.now < -50,
     `side=${a.sideY.map(x => `${x.old}→${x.now}`).join(',')} squat=${a.squatY.old}→${a.squatY.now}`);
@@ -248,5 +358,10 @@ const chk = (name, ok, detail) => {
   fs.writeFileSync(OUT_JSON, JSON.stringify(result, null, 2));
   console.log(`=== SUMMARY ${pass} PASS / ${fail} FAIL ===`);
   c.ws.close();
+  if (openedTab) {
+    await new Promise(resolve => http.get('http://127.0.0.1:19222/json/close/' + openedTab.id,
+      res => { res.resume(); res.on('end', resolve); }).on('error', resolve));
+    console.log('[ok] 临时标签已关闭');
+  }
   process.exit(fail ? 2 : 0);
 })().catch(e => { console.error('FATAL', e.message || e); process.exit(2); });

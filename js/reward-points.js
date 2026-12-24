@@ -221,12 +221,17 @@
       const mG = (a._rootRef && typeof a.rootScreenBase === 'function')
         ? finitePt(a.rootScreenBase()) : null;
       if (!mG) return IDENTITY_AFFINE;
+      // ★ 水平地面锚取模型双踝中点（而非 rootScreenBase 的 x=0.5 中线）：
+      //   模型 root 恒定 0.5，而双踝中点会随站姿略偏；用双踝中点可消除脚点水平残留偏移。
+      //   垂直地面锚仍用 rootScreenBase()（脚底），保持下蹲/跳跃与实拍贴合不变。
+      const mAnkleL = finitePt(a.landmarkScreen(J.LA)), mAnkleR = finitePt(a.landmarkScreen(J.RA));
+      const mGX = (mAnkleL && mAnkleR) ? (mAnkleL.x + mAnkleR.x) / 2 : mG.x;
       const hShW = Math.abs(hSL.x - hSR.x), mShW = Math.abs(mSL.x - mSR.x);
       const hSpan = hGround.y - hTorso.y, mSpan = mG.y - mTorso.y;
       if (!(hShW > 0.01) || !(hSpan > 0.01) || !(mShW > 0.01) || !(mSpan > 0.01)) return IDENTITY_AFFINE;
       const ax = clamp(mShW / hShW, 0.5, 1.5);
       const ay = clamp(mSpan / hSpan, 0.5, 1.5);
-      const T = { ax, ay, tx: mG.x - ax * hGround.x, ty: mG.y - ay * hGround.y };
+      const T = { ax, ay, tx: mGX - ax * hGround.x, ty: mG.y - ay * hGround.y };
       return (Number.isFinite(T.tx) && Number.isFinite(T.ty)) ? T : IDENTITY_AFFINE;
     },
 
@@ -312,12 +317,20 @@
       const mBase = this._modelTorsoBase();
       if (mBase && !finitePt(mBase)) return false;
       const modelTorsoBase = mBase || torsoBase;
+      // ★ 脚点水平补偿：真人躯干中心与双踝中点本就不重合（站姿/检测偏差），
+      //   再叠加 foot 组 dx 中点 -0.017，方案 B 对齐躯干后会让脚点相对双踝偏左 ~16px。
+      //   从校准帧导出补偿量，使脚点中心 = T(真人双踝中点) = 模型双踝中点，
+      //   判定关节与视觉同源居中；POINTS 常量零改动。
+      const footPts = POINTS.filter(p => p.group === 'foot');
+      const footDxMid = footPts.length ? footPts.reduce((s, p) => s + p.dx, 0) / footPts.length : 0;
+      const footDx = (ankleMid.x - torsoBase.x) - footDxMid * (this._scale || 1);
       this._layout = {
         torsoBase: { x: torsoBase.x, y: torsoBase.y },
         groundBase: { x: groundBase.x, y: groundBase.y },
         modelTorsoBase: { x: modelTorsoBase.x, y: modelTorsoBase.y },
         scale: this._scale || 1,
         ankleMid: { x: ankleMid.x, y: ankleMid.y },
+        footDx: Number.isFinite(footDx) ? footDx : 0,
         zoneCenter: null,       // 惰性：等 3D 模型 ready 后锁定为模型脚底站立基准
         zoneOffset: null,       // zoneCenter - ankleMid
         calLm: lm.map(q => q ? { x: q.x, y: q.y, z: q.z, visibility: q.visibility } : null),
@@ -586,7 +599,8 @@
       if (!base) return null;
       // 固定布局时 scale 也用锁定的值，避免阶段间重算导致点位漂移。
       const sp = lay ? this._pointScale(p, base, lay.scale) : this._pointScale(p, base);
-      const raw = { x: base.x + p.dx * sp, y: base.y + p.dy * sp };
+      const footC = (p.group === 'foot' && lay && Number.isFinite(lay.footDx)) ? lay.footDx : 0;
+      const raw = { x: base.x + p.dx * sp + footC, y: base.y + p.dy * sp };
       // torso / ground 锚由真人系映射到模型系；model 锚本就在模型系，不重复变换。
       const q = (p.anchor === 'model') ? raw : (this._applyAffine(raw) || raw);
       return { x: q.x, y: q.y, s: sp };

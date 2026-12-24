@@ -72,12 +72,12 @@ function listTargets() {
   // ★ 若 3D 角色未初始化（页面重载后停在首页/结算卡），必须走产品正常入口
   //   触发 _startLevel → _initAvatar3D；严禁在 pose.start() 前手动调 _initAvatar3D。
   let freshCal = false;
-  const glReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady())&&/20261224l/.test(location.href);})()");
+  const glReady = await ev("(function(){var g=MF.GLBAvatar;return !!(g&&g.isReady&&g.isReady())&&/20261224m/.test(location.href);})()");
   if (!glReady) {
     console.log('[..] 3D 角色未初始化，重载页面并走正常开始流程…');
     await send('Network.enable');
     try { await send('Network.setCacheDisabled', { cacheDisabled: false }); } catch (e) {}
-    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224l&redebug=' + Date.now() });
+    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224m&redebug=' + Date.now() });
     let pageOk = false;
     for (let i = 0; i < 40; i++) {
       await sleep(400);

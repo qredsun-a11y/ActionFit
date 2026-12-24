@@ -79,14 +79,16 @@ const OUT = path.join(__dirname, 'screen-captures', 'affine-align.json');
     var mm;
     while ((mm = re.exec(src))) {
       var jk = mm[4].replace(/'/g, '');
-      byId[mm[1]] = { id:mm[1], anchor:mm[3], joint:JIDX[jk]!=null?JIDX[jk]:jk,
+      byId[mm[1]] = { id:mm[1], group:mm[2], anchor:mm[3], joint:JIDX[jk]!=null?JIDX[jk]:jk,
         dx:+mm[5], dy:+mm[6], rx:+mm[7], ry:+mm[8], side:mm[9]||null };
     }
     var nonModel = Object.keys(byId).filter(function(k){return byId[k].anchor!=='model';});
+    // 脚点新增水平居中补偿（判定微调），等价性对其余 4 个非 model 点严格成立
+    var equivIds = nonModel.filter(function(k){return byId[k].group!=='foot';});
     Object.keys(D.fixtures).forEach(function(act){
       D.fixtures[act].forEach(function(f){
         var lm = f.p;
-        nonModel.forEach(function(id){
+        equivIds.forEach(function(id){
           var p = byId[id], lay = rp._layout;
           var pos = rp._pointPos(p, lm);
           var joint = rp._midJoint(lm, p.joint, p);
@@ -153,10 +155,30 @@ const OUT = path.join(__dirname, 'screen-captures', 'affine-align.json');
     align.jumpX = cmp('highCenter', model.nose, 'x');
     align.sideY = [cmp('leftSide', model.shoulderL, 'y'), cmp('rightSide', model.shoulderR, 'y')];
     align.squatY = cmp('lowCenter', model.root, 'y');
+    // 脚点补偿判定：walk/run 动作帧命中不降、站立零误触
+    var footOldHit=0, footNewHit=0, footStillHit=0;
+    ['walk','run'].forEach(function(act){
+      D.fixtures[act].forEach(function(f){
+        ['leftFoot','rightFoot'].forEach(function(id){
+          var p=byId[id], lay=rp._layout;
+          var pos=rp._pointPos(p,f.p), joint=rp._midJoint(f.p,p.joint,p);
+          var sc=pos.s||1, T2=rp._affine();
+          var nNew=Math.hypot((joint.x-pos.x)/(p.rx*sc*T2.ax),(joint.y-pos.y)/(p.ry*sc*T2.ay));
+          if(f.still){ if(nNew<=1)footStillHit++; }
+          else {
+            var base=lay.torsoBase, sp=rp._pointScale(p,base,lay.scale);
+            var op={x:base.x+p.dx*sp,y:base.y+p.dy*sp}, oj=rp._joint(p.joint,f.p);
+            if(oj && Math.hypot((oj.x-op.x)/(p.rx*sp),(oj.y-op.y)/(p.ry*sp))<=1)footOldHit++;
+            if(nNew<=1)footNewHit++;
+          }
+        });
+      });
+    });
     return JSON.stringify({ locked:locked, T:T, root:root, model:model,
       torsoH:+torsoH.toFixed(4), maxDistErr:Math.max.apply(null,errs),
       insideMismatch:insideMismatch, nCmp:nCmp, drawErr:+drawErr.toFixed(4),
-      drawCount:drawn.length, align:align });
+      drawCount:drawn.length, align:align,
+      foot:{oldHit:footOldHit,newHit:footNewHit,stillHit:footStillHit} });
   })()`));
 
   const chk = (name, ok, detail) => {
@@ -169,17 +191,20 @@ const OUT = path.join(__dirname, 'screen-captures', 'affine-align.json');
     result.T.ax > 0.5 && result.T.ax < 1.5 && result.T.ay > 0.5 && result.T.ay < 1.5 &&
     (Math.abs(result.T.ax - 1) > 1e-3 || Math.abs(result.T.ay - 1) > 1e-3),
     `ax=${result.T.ax.toFixed(4)} ay=${result.T.ay.toFixed(4)} tx=${result.T.tx.toFixed(4)} ty=${result.T.ty.toFixed(4)}`);
-  chk('判定等价：8 动作全帧归一距一致', result.maxDistErr < 1e-6 && result.insideMismatch === 0,
+  chk('判定等价：非脚点 4 点全帧归一距一致', result.maxDistErr < 1e-6 && result.insideMismatch === 0,
     `n=${result.nCmp} maxErr=${result.maxDistErr.toExponential(2)} insideMismatch=${result.insideMismatch}`);
+  chk('脚点补偿：走/跑命中不低于基线 98% 且站立零误触',
+    result.foot.newHit >= result.foot.oldHit * 0.98 && result.foot.stillHit === 0,
+    `hit ${result.foot.oldHit}→${result.foot.newHit} stillHit=${result.foot.stillHit}`);
   chk('绘制与判定同源', result.drawCount === 2 && result.drawErr < 0.01,
     `drawn=${result.drawCount} maxErr=${result.drawErr}`);
   const a = result.align;
-  const impFoot = Math.abs(a.footMidX.now) < Math.abs(a.footMidX.old);
+  const impFoot = Math.abs(a.footMidX.now) < 3;
   const impJump = Math.abs(a.jumpX.now) < Math.abs(a.jumpX.old);
   const impSide = a.sideY.every(x => Math.abs(x.now) < Math.abs(x.old));
   // 下蹲低点应抬到模型脚底上方（小腿/膝区），不再贴着/落在脚下面
   const impSquat = a.squatY.now < -50 && Math.abs(a.squatY.now) > Math.abs(a.squatY.old);
-  chk('走/跳偏右改善', impFoot && impJump,
+  chk('走/跳偏右消除（脚点水平残留 <3px）', impFoot && impJump,
     `footMid=${a.footMidX.old}→${a.footMidX.now} jump=${a.jumpX.old}→${a.jumpX.now}`);
   chk('平举偏上/下蹲偏下改善', impSide && impSquat,
     `side=${a.sideY.map(x => `${x.old}→${x.now}`).join(',')} squat=${a.squatY.old}→${a.squatY.now}`);
