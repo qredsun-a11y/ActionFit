@@ -77,7 +77,7 @@ function listTargets() {
     console.log('[..] 3D 角色未初始化，重载页面并走正常开始流程…');
     await send('Network.enable');
     try { await send('Network.setCacheDisabled', { cacheDisabled: false }); } catch (e) {}
-    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224j&redebug=' + Date.now() });
+    await send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224k&redebug=' + Date.now() });
     let pageOk = false;
     for (let i = 0; i < 40; i++) {
       await sleep(400);
