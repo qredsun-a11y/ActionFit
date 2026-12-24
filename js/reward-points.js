@@ -154,6 +154,13 @@
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+  // ★ 真人骨架 → 3D 模型投影的仿射映射（方案 B，2026-12-24）
+  //   真机校准帧实测：真人骨架比模型约大 1.7 倍、整体偏右 ~0.03、脚底低 ~0.10 屏高。
+  //   点位若按真人系画，相对 3D 模型会「偏上/偏右/脚下面」。
+  //   校准时冻结 T=(ax,ay,tx,ty)，对点中心与判定关节施加同一变换、半径同乘 (ax,ay)，
+  //   → 归一距严格不变（判定零回归），但视觉与模型逐像素对齐。
+  const IDENTITY_AFFINE = { ax: 1, ay: 1, tx: 0, ty: 0 };
+
   const RewardPoints = {
     onReward: null,
     onMiss: null,
@@ -176,9 +183,61 @@
     _totalHits: 0,
 
     // ★ 固定布局（2026-12-21）：校准站位锁定的锚点 + scale，八动作全程不变。
-    _layout: null,             // { torsoBase, groundBase, scale, ankleMid, zoneCenter, zoneOffset }
+    _layout: null,             // { torsoBase, groundBase, scale, ankleMid, zoneCenter, zoneOffset, affine, calLm }
     _zoneInside: true,         // 最近一帧双脚踝是否在活动区域内（供 draw 上色）
     _zoneDir: null,            // 出框时应移动方向 { x, y, text }（供 draw 画箭头）
+
+    /** 当前生效的真人→模型仿射映射（未锁定/未校准时恒等，判定与旧版一致） */
+    _affine() {
+      this._ensureAffine();
+      return (this._layout && this._layout.affine) || IDENTITY_AFFINE;
+    },
+    _applyAffine(q) {
+      if (!q) return null;
+      const T = this._affine();
+      return { x: T.ax * q.x + T.tx, y: T.ay * q.y + T.ty };
+    },
+
+    /**
+     * 用校准帧真人骨架与同帧 3D 模型投影拟合 T=(ax,ay,tx,ty)。
+     * - ax：模型双肩投影宽 / 真人双肩宽（肩不随手臂摆动，比腕宽稳）
+     * - ay：(模型躯干中心→脚底) / (真人躯干中心→脚底)
+     * - tx,ty：地面锚对齐（真人双踝中点 → 模型 rootScreenBase）
+     * 任一量不可得或病态时退化为恒等，绝不引入 NaN。
+     */
+    _fitAffine(lm) {
+      const a = MF.GLBAvatar;
+      if (!a || typeof a.landmarkScreen !== 'function' || !a.isReady || !a.isReady()) return IDENTITY_AFFINE;
+      const hG = this._joint(J.LA, lm), hR = this._joint(J.RA, lm);
+      const hSL = this._joint(J.LS, lm), hSR = this._joint(J.RS, lm);
+      const hSh = this._joint('shoulderMid', lm), hHp = this._joint('hipMid', lm);
+      if (!hG || !hR || !hSL || !hSR || !hSh || !hHp) return IDENTITY_AFFINE;
+      const hGround = { x: (hG.x + hR.x) / 2, y: (hG.y + hR.y) / 2 };
+      const hTorso = { x: (hSh.x + hHp.x) / 2, y: (hSh.y + hHp.y) / 2 };
+      const mSL = finitePt(a.landmarkScreen(J.LS)), mSR = finitePt(a.landmarkScreen(J.RS));
+      const mSh = finitePt(a.landmarkScreen('shoulderMid')), mHp = finitePt(a.landmarkScreen('hipMid'));
+      if (!mSL || !mSR || !mSh || !mHp) return IDENTITY_AFFINE;
+      const mTorso = { x: (mSh.x + mHp.x) / 2, y: (mSh.y + mHp.y) / 2 };
+      const mG = (a._rootRef && typeof a.rootScreenBase === 'function')
+        ? finitePt(a.rootScreenBase()) : null;
+      if (!mG) return IDENTITY_AFFINE;
+      const hShW = Math.abs(hSL.x - hSR.x), mShW = Math.abs(mSL.x - mSR.x);
+      const hSpan = hGround.y - hTorso.y, mSpan = mG.y - mTorso.y;
+      if (!(hShW > 0.01) || !(hSpan > 0.01) || !(mShW > 0.01) || !(mSpan > 0.01)) return IDENTITY_AFFINE;
+      const ax = clamp(mShW / hShW, 0.5, 1.5);
+      const ay = clamp(mSpan / hSpan, 0.5, 1.5);
+      const T = { ax, ay, tx: mG.x - ax * hGround.x, ty: mG.y - ay * hGround.y };
+      return (Number.isFinite(T.tx) && Number.isFinite(T.ty)) ? T : IDENTITY_AFFINE;
+    },
+
+    /** 模型首次 ready 且 _rootRef 稳定后冻结仿射映射，八动作期间绝对不动 */
+    _ensureAffine() {
+      const lay = this._layout;
+      if (!lay || lay.affine || !lay.calLm) return;
+      const a = MF.GLBAvatar;
+      if (!a || !a.isReady || !a.isReady() || !a._rootRef) return;
+      lay.affine = this._fitAffine(lay.calLm);
+    },
 
     setCanvas(canvas) {
       this._canvas = canvas || null;
@@ -261,6 +320,8 @@
         ankleMid: { x: ankleMid.x, y: ankleMid.y },
         zoneCenter: null,       // 惰性：等 3D 模型 ready 后锁定为模型脚底站立基准
         zoneOffset: null,       // zoneCenter - ankleMid
+        calLm: lm.map(q => q ? { x: q.x, y: q.y, z: q.z, visibility: q.visibility } : null),
+        affine: null,           // 惰性：模型 ready 后由 _ensureAffine() 冻结真人→模型映射
       };
       this._zoneInside = true;
       this._zoneDir = null;
@@ -276,6 +337,7 @@
      * 判定等价于「真人双踝中点相对 ankleMid 的椭圆距离」，与偏移无关，故零判定回归风险。
      */
     _ensureZoneCenter() {
+      this._ensureAffine();
       const lay = this._layout;
       if (!lay || !lay.ankleMid || lay.zoneCenter) return;
       const a = MF.GLBAvatar;
@@ -471,7 +533,8 @@
           if (s) return s;
         }
       }
-      return this._joint(key, lm);
+      // 非 model 锚：真人关节同步施加仿射映射，与 _pointPos 的映射同源 → 判定等价
+      return this._applyAffine(this._joint(key, lm));
     },
 
     /**
@@ -523,7 +586,10 @@
       if (!base) return null;
       // 固定布局时 scale 也用锁定的值，避免阶段间重算导致点位漂移。
       const sp = lay ? this._pointScale(p, base, lay.scale) : this._pointScale(p, base);
-      return { x: base.x + p.dx * sp, y: base.y + p.dy * sp, s: sp };
+      const raw = { x: base.x + p.dx * sp, y: base.y + p.dy * sp };
+      // torso / ground 锚由真人系映射到模型系；model 锚本就在模型系，不重复变换。
+      const q = (p.anchor === 'model') ? raw : (this._applyAffine(raw) || raw);
+      return { x: q.x, y: q.y, s: sp };
     },
 
     _inside(p, lm) {
@@ -531,9 +597,13 @@
       const joint = this._midJoint(lm, p.joint, p);
       if (!pos || !joint) return false;
       // 半径用与点位相同的实际缩放系数：归一化距离与体型无关，「站着不命中」判据保持成立。
+      // ★ 仿射映射后半径同步乘 (ax,ay)，与 joint-pos 的同变换抵消 → 归一距严格等价。
       const s = pos.s || 1;
-      const dx = (joint.x - pos.x) / (p.rx * s);
-      const dy = (joint.y - pos.y) / (p.ry * s);
+      const T = this._affine();
+      const ax = (p.anchor === 'model') ? 1 : T.ax;
+      const ay = (p.anchor === 'model') ? 1 : T.ay;
+      const dx = (joint.x - pos.x) / (p.rx * s * ax);
+      const dy = (joint.y - pos.y) / (p.ry * s * ay);
       return dx * dx + dy * dy <= 1;
     },
 
@@ -813,7 +883,10 @@
         const pos = this._pointPos(p, lm);
         if (!pos) return;
         const sc = pos.s || 1;
-        placed.push({ p, x: pos.x * w, y: pos.y * h, rx: p.rx * w * sc, ry: p.ry * h * sc });
+        const T = this._affine();
+        const ax = (p.anchor === 'model') ? 1 : T.ax;
+        const ay = (p.anchor === 'model') ? 1 : T.ay;
+        placed.push({ p, x: pos.x * w, y: pos.y * h, rx: p.rx * w * sc * ax, ry: p.ry * h * sc * ay });
       });
       placed.forEach((q, idx) => {
         const p = q.p;
