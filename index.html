@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css?v=20261223b" />
+  <link rel="stylesheet" href="css/style.css?v=20261225a" />
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -243,6 +243,8 @@
         </div>
         <div class="hud-right">
           <span class="hud-item">得分：<b class="hud-score" id="hud-score">0</b></span>
+          <button type="button" class="audio-toggle" id="btn-bgm" data-audio="bgm" aria-label="背景音乐开关" aria-pressed="true" title="背景音乐：开（点击关闭）">🎵</button>
+          <button type="button" class="audio-toggle" id="btn-sfx" data-audio="sfx" aria-label="奖励音效开关" aria-pressed="true" title="奖励音效：开（点击关闭）">🔔</button>
           <button class="btn-quit" id="btn-quit">退出</button>
         </div>
       </div>
@@ -328,7 +330,7 @@
     }
   }
   </script>
-  <script type="module" src="js/avatar-glb.js?v=20261224n"></script>
+  <script type="module" src="js/avatar-glb.js?v=20261225a"></script>
 
   <!-- 多人姿态（B 方案）：Tasks Vision ESM 桥接，异步加载失败会自动回退 legacy pose -->
   <script type="module" src="js/tasks-pose-bridge.js"></script>
@@ -338,6 +340,7 @@
   <script src="js/storage.js"></script>
   <script src="js/china-map.js"></script>
   <script src="js/actions.js"></script>
+  <script src="js/audio.js?v=20261225a"></script>
   <script src="js/scenes.js?v=20261223b"></script>
   <script src="js/voice.js?v=20261224o"></script>
   <script src="js/reward-points.js?v=20261224m"></script>
@@ -350,7 +353,7 @@
   <!-- Three.js（本地自托管 UMD，r160；国内 CDN 间歇阻断） -->
   <script src="vendor/three/three.min.js"></script>
   <script src="js/three-avatar.js"></script>
-  <script src="js/game.js?v=20261223f"></script>
-  <script src="js/main.js?v=20261223a"></script>
+  <script src="js/game.js?v=20261225a"></script>
+  <script src="js/main.js?v=20261225a"></script>
 </body>
 </html>

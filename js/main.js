@@ -93,6 +93,7 @@
       this.game.loadLevel('hainan', gameCanvas); // 预加载但不启动
 
       this._bindEvents();
+      this._syncAudioButtons();
       this._renderHome();
       this._renderThumbMap();
 
@@ -245,6 +246,23 @@
 
       // 游戏 HUD 退出
       document.getElementById('btn-quit').onclick = () => self._quitGame();
+
+      // 游戏 HUD 音频开关（背景音乐 / 奖励音效独立开启、关闭，状态持久化）
+      const bindAudioToggle = (id, kind) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.onclick = () => {
+          if (!MF.Audio) return;
+          if (kind === 'bgm') MF.Audio.setBgmEnabled(!MF.Audio.isBgmEnabled());
+          else {
+            const on = MF.Audio.setSfxEnabled(!MF.Audio.isSfxEnabled());
+            if (on) MF.Audio.playReward(1, 'armstretch');   // 开启时给一声短提示音
+          }
+          self._syncAudioButtons();
+        };
+      };
+      bindAudioToggle('btn-bgm', 'bgm');
+      bindAudioToggle('btn-sfx', 'sfx');
 
       // 结果页
       document.getElementById('btn-retry').onclick = () => {
@@ -1150,6 +1168,46 @@
       el.classList.add('show');
     },
 
+    /** 玩家离开活动区域：模型回标准站立姿态（bind + Idle 待机），覆盖三档角色层 */
+    _standByModel(force) {
+      const glb = MF.GLBAvatar;
+      const glbReady = glb && glb.isReady && glb.isReady();
+      const glbDrift = glbReady && (glb._poseActive || (glb._idleAction && !glb._idleAction.isRunning()));
+      if (force !== false && glbReady) {
+        if (typeof glb.standBy === 'function') glb.standBy();
+        else glb.reset();
+      } else if (!force && glbDrift) {
+        // 暂停中只纠正残留姿态，不打断 Idle 呼吸
+        if (typeof glb.standBy === 'function') glb.standBy();
+        else glb.reset();
+      }
+      const a3 = MF.Avatar3D;
+      if (MF.useAvatar3D && a3 && a3.isEnabled && a3.isEnabled() && typeof a3.reset === 'function') {
+        if (force !== false || a3._lastLandmarks) {
+          a3.reset();
+          if (typeof a3.render === 'function') a3.render(0); // 暂停时 game._render 不跑，补绘一帧站立
+        }
+      }
+      if (this.game) {
+        this.game._activeAction = null;
+        this.game._charPose = 'idle';
+      }
+    },
+
+    /** 同步 HUD 音频开关外观（与 MF.Audio 持久化状态一致） */
+    _syncAudioButtons() {
+      const a = MF.Audio;
+      if (!a) return;
+      [['btn-bgm', a.isBgmEnabled(), '背景音乐'], ['btn-sfx', a.isSfxEnabled(), '奖励音效']]
+        .forEach(([id, on, label]) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.classList.toggle('off', !on);
+          el.setAttribute('aria-pressed', on ? 'true' : 'false');
+          el.title = `${label}：${on ? '开' : '关'}（点击${on ? '关闭' : '开启'}）`;
+        });
+    },
+
     /** 活动区域方向语音（2.5s 节流，避免持续出框时刷屏） */
     _speakZoneHint(rp) {
       const hint = (rp && rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
@@ -1181,15 +1239,12 @@
           // 出框边沿：暂停 + 模型回站立待机 + 方向语音（2.5s 节流防刷屏）
           if (game.pause && game.pause()) {
             this._zonePaused = true;
-            if (MF.GLBAvatar && MF.GLBAvatar.isReady && MF.GLBAvatar.isReady()) {
-              MF.GLBAvatar.reset();   // 骨骼回 bind + 恢复 idle，模型站定
-            }
-            const a3 = MF.Avatar3D;
-            if (MF.useAvatar3D && a3 && a3.isEnabled && a3.isEnabled() && typeof a3.reset === 'function') a3.reset();
+            this._standByModel();
             this._speakZoneHint(rp);
           }
         } else if (!inside && gs === 'paused' && this._zonePaused) {
-          // 暂停期间真人改换方向：超过节流则更新方向语音，纠正错误走位
+          // 暂停期间保持站立姿态，防止残留姿态驱动（同时更新方向语音）
+          this._standByModel(false);
           const hint = (rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
           if (hint !== this._lastZoneHint) this._speakZoneHint(rp);
         } else if (inside && gs === 'paused' && this._zonePaused) {

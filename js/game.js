@@ -187,6 +187,7 @@
       this._pauseStart = performance.now();
       this.state = STATE.PAUSED;
       this._lastTick = this._pauseStart;
+      if (MF.Audio) MF.Audio.pauseBgm();   // 关卡暂停：背景音乐淡出
       return true;
     }
 
@@ -199,6 +200,7 @@
       this._lastTick = performance.now();
       this._pausedFrom = null;
       this._pauseStart = 0;
+      if (MF.Audio) MF.Audio.resumeBgm();  // 关卡恢复：背景音乐续播
       return true;
     }
 
@@ -213,6 +215,7 @@
       this._lastTick = performance.now();
       cancelAnimationFrame(this._rafId);
       this._rafId = requestAnimationFrame(this._tick);
+      if (MF.Audio) MF.Audio.startBgm();   // 关卡进行中播放背景音乐
     }
 
     stop() {
@@ -224,6 +227,7 @@
       //   状态重置由 loadLevel() 负责（进下一关时会把 state 置回 IDLE）。
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
+      if (MF.Audio) MF.Audio.stopBgm();    // 退出关卡 / 结算：停止背景音乐
     }
 
     /** 外部 Pose 回调 —— 当前识别到的动作 */
@@ -876,6 +880,8 @@ triggerJump() {
       const y = (info.y || 0.5) * this.canvas.height;
       this._spawnHitParticles(x, y);
       if (this.onHit) this.onHit(this.combo, this.score, info, gain);
+      // 达成动作并在奖励区拿到奖励：播放对应奖励音效（按动作类型 + 连击递进）
+      if (MF.Audio) MF.Audio.playReward(this.combo, info.action);
       if (MF.Voice && typeof MF.Voice.pointHit === 'function') MF.Voice.pointHit(this.combo, info.action);
     }
 

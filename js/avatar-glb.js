@@ -1488,6 +1488,9 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     this._camera.updateProjectionMatrix();
   },
 
+  /** 回到标准站立姿态（骨骼 bind + 原点位 + Idle 待机动画，供离开活动区域等场景调用） */
+  standBy() { return this.reset(); },
+
   reset() {
     if (!this._ready) return;
     Object.keys(this._bones).forEach(n => {
@@ -1503,12 +1506,21 @@ ROOT_Y_GAIN: 0.85,      // y 方向髋位移增益（hip 已是模型空间，�
     this._motionGate = 0; this._motionHot = 0;  // 运动门控状态一并清空
     this._lastMotionLm = null; this._lastMotionRaw = null; this._lastPoseMs = 0;
     if (this._baseModelPos) this._model.position.copy(this._baseModelPos);
+    // ★ 头盔裁剪的 uRootY 补偿也要清零，否则下蹲后出框会残留旧根 y 偏移
+    if (this._maskCutUniforms && this._maskCutUniforms.rootY) {
+      this._maskCutUniforms.rootY.value = 0;
+    }
     this._model.updateMatrixWorld(true);
     this._armOffset = this._calcBindOffset();
     // 重置后无 pose 输入，恢复待机动画（骨骼已回 bind pose，mixer 从这里重新混合）
     if (this._mixer) {
       this._poseActive = false; this._lastPoseAt = 0;
-      if (this._idleAction) { this._idleAction.reset(); this._idleAction.play(); }
+      if (this._idleAction) {
+        this._idleAction.stop();
+        this._idleAction.reset();
+        this._idleAction.play();
+        this._mixer.update(0);   // 立即落位到站立首帧，不留一帧 T-pose/旧动作
+      }
     }
   },
 
