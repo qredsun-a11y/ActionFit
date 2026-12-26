@@ -35,7 +35,7 @@
   const REAPPEAR_SEC = 0.50;      // 消失后间隔 0.5s 再次出现
   const PETAL_GRAVITY = 520;      // 光点重力加速度 (px/s²)
   const PETAL_COUNT = 36;         // 单次散花光点数
-  const ZONE_RX = 0.12, ZONE_RY = 0.10;  // 出框保护椭圆（归一化屏幕尺寸）
+  const ZONE_RX = 0.16, ZONE_RY = 0.22;  // 出框保护椭圆（归一化屏幕尺寸；放宽以容纳原地跑跳的脚踝位移）
   const TH_MIN = 0.12, TH_MAX = 0.45;    // 躯干高合理区间（防异常帧）
   const REF_TORSO_H = 0.256;      // 真机站立参考躯干高（fixture 实测 0.206~0.263）
   const SCALE_MIN = 0.7, SCALE_MAX = 1.6;
@@ -62,21 +62,21 @@
     { id: 'leftUpper',  group: 'leftUpper',  anchor: 'shoulderL', joint: J.LW, dx: -0.42, dy: -0.85, rx: 0.42, ry: 0.45, label: '左上点', side: 'L' },
     { id: 'rightUpper', group: 'rightUpper', anchor: 'shoulderR', joint: J.RW, dx:  0.30, dy: -0.88, rx: 0.42, ry: 0.45, label: '右上点', side: 'R' },
 
-    // 双手举：锚对应肩点，双腕上举到肩正上方偏内
-    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'shoulderL', joint: J.LW, dx: -0.13, dy: -0.55, rx: 0.36, ry: 0.36, label: '双左上点' },
-    { id: 'bothRightUp', group: 'bothUpper', anchor: 'shoulderR', joint: J.RW, dx:  0.06, dy: -0.46, rx: 0.36, ry: 0.36, label: '双右上点' },
+    // 双手举：锚对应肩点，按双肘判定上举到位（肘举过肩上方，避免只抬手腕误触）
+    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'shoulderL', joint: J.LE, dx: -0.22, dy: -0.42, rx: 0.36, ry: 0.36, label: '双左肘点' },
+    { id: 'bothRightUp', group: 'bothUpper', anchor: 'shoulderR', joint: J.RE, dx:  0.22, dy: -0.40, rx: 0.36, ry: 0.36, label: '双右肘点' },
 
     // 展臂平举：腕向体侧外伸到 ±1.48th（站立仅 ±0.78th，不误触）
     { id: 'leftSide',  group: 'sidePair', anchor: 'torso', joint: J.LW, dx: -1.48, dy: -0.22, rx: 0.42, ry: 0.42, label: '左侧点' },
     { id: 'rightSide', group: 'sidePair', anchor: 'torso', joint: J.RW, dx:  1.48, dy: -0.18, rx: 0.42, ry: 0.42, label: '右侧点' },
 
-    // 抬脚：x 锚对应踝（每帧实时跟随脚的水平移动），y = 真人站立脚高基线 - 抬升量 footLift；
-    // 站立时踝在基线（圈外），抬脚达到 footLift 即进入区域，跨体型/取景稳定
-    { id: 'leftFoot',  group: 'foot', anchor: 'footL', joint: J.LA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.30, label: '左脚点', footLift: 0.40 },
-    { id: 'rightFoot', group: 'foot', anchor: 'footR', joint: J.RA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.30, label: '右脚点', footLift: 0.40 },
+    // 抬脚：x 锚对应踝（每帧实时跟随脚的水平移动），y = 当前站立脚高 - 抬升量 footLift；
+    // 命中判定按「相对站立脚高的抬升量」minLift~maxLift，不依赖绝对脚高基线，站立零误触、抬脚稳定命中
+    { id: 'leftFoot',  group: 'foot', anchor: 'footL', joint: J.LA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '左脚点', footLift: 0.52, minLift: 0.12, maxLift: 0.95 },
+    { id: 'rightFoot', group: 'foot', anchor: 'footR', joint: J.RA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '右脚点', footLift: 0.52, minLift: 0.12, maxLift: 0.95 },
 
-    // 下蹲：锚地面，髋下沉到地面上方 0.62th（站立髋在 -1.45th）
-    { id: 'lowCenter', group: 'low', anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.62, rx: 0.35, ry: 0.35, label: '低点' },
+    // 下蹲：锚地面，髋下沉到地面上方 0.40th（站立髋在 1.45th，需深蹲到位）
+    { id: 'lowCenter', group: 'low', anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.40, rx: 0.30, ry: 0.30, label: '低点' },
 
     // 跳跃：锚地面，目标为「站立鼻尖高度再向上 0.30th」，跳起鼻尖上升即命中
     { id: 'highCenter', group: 'high', anchor: 'ground', joint: J.NOSE, dx: 0, dy: -3.12, rx: 0.45, ry: 0.22, label: '高点', headLift: 0.30 },
@@ -87,7 +87,7 @@
     rightUpper: { actions: [A.RIGHTRASE],  required: ['rightUpper'], cooldown: 0.35 },
     sidePair:   { actions: [A.ARMSTRETCH], required: ['leftSide','rightSide'], cooldown: 0.50, window: 0.20 },
     bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.50 },
-    foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90, window: 1.2 },
+    foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90, window: 1.8 },
     low:        { actions: [A.SQUAT],      required: ['lowCenter'],  cooldown: 0.80 },
     high:       { actions: [A.JUMP],       required: ['highCenter'], cooldown: 0.70 },
   };
@@ -121,6 +121,7 @@
     _testTime: null,          // 离线 fixture 回放时注入的秒级时钟
     _scale: 1,
     _bodyH: null,
+    _aspect: 1,               // 画布高/宽比，用于竖屏奖励圈宽高比补偿
     _phaseHits: 0,
     _phaseExpected: 0,
     _lastRewardAt: 0,
@@ -253,17 +254,14 @@
       const headStandH = (force || !old)
         ? headH
         : (stableStand && nose ? lerp(old.headStandH, headH, 0.02) : old.headStandH || 2.9);
-      // 真人站立脚高基线：取双脚中较高者（保守上界），仅在双脚接近站立高度时慢速跟随，
-      // 避免抬脚/踏步污染基线，也避免站立帧误判为抬脚。
+      // 真人站立脚高基线：取当前双脚中较低者（y 更大 = 更接近地面）作为站立参考，
+      // 每帧跟随真人实时更新；「抬升量」= 站立脚高 - 该脚踝高，两脚高度差天然免疫
+      // 躯干抖动、取景缩放与基线漂移（站立脚恒为 0，绝不会误触；抬起的脚即高度差）。
       // 脚部用阶段内固定的站立基线躯干高（不随实时 torsoH 抖动），
       // 使「踝相对躯干的高度比」在站立帧保持稳定（真机 fixture 实测 1.98~2.08）。
       const footTh = clamp(this._bodyH || baseline, TH_MIN, TH_MAX);
       const dL = (la.y - torsoBase.y) / footTh, dR = (ra.y - torsoBase.y) / footTh;
-      const dStand = clamp(Math.max(dL, dR), 1.8, 2.3);
-      const standFootDy = (force || !old)
-        ? dStand
-        : (dL > 1.85 && dR > 1.85
-          ? lerp(old.standFootDy, dStand, 0.08) : old.standFootDy);
+      const standFootDy = clamp(Math.max(dL, dR), 1.7, 2.4);
 
       this._ref = {
         torsoH,
@@ -334,20 +332,33 @@
       }
       const rawX = base.x + p.dx * th;
       const rawY = base.y + dy * th;
+      // 竖屏宽高比补偿：rx/ry 同乘归一化躯干高，绘制时分别乘 w/h，
+      // 导致横向半径被压扁成竖长椭圆；按画布高/宽比放大 rx（上限 1.45 防相邻圈重叠）
+      const rxAspect = clamp(this._aspect || 1, 1, 1.45);
       return {
         x: clamp(rawX, 0.02, 0.98),
         y: clamp(rawY, 0.02, 0.98),
         s: th,
-        rx: p.rx * th,
+        rx: p.rx * th * rxAspect,
         ry: p.ry * th,
       };
     },
 
-    /** 关节是否进入椭圆（归一距 ≤ 1） */
+    /** 关节是否进入椭圆（归一距 ≤ 1）；脚点按相对站立脚高的抬升量判定 */
     _inside(p, lm) {
-      const pos = this._pointPos(p, lm);
+      const ref = this._updateRefs(lm);
+      if (!ref) return false;
       const joint = this._joint(p.joint, lm);
-      if (!pos || !joint) return false;
+      if (!joint) return false;
+      if (p.footLift != null) {
+        // 抬升量 = 当前站立脚高 - 该脚踝高（站立脚恒为 0，抬脚 = 双脚高度差）
+        const dJoint = (joint.y - ref.torsoRaw.y) / ref.footTh;
+        const lift = ref.standFootDy - dJoint;
+        return lift >= (p.minLift != null ? p.minLift : 0.16)
+          && lift <= (p.maxLift != null ? p.maxLift : 0.72);
+      }
+      const pos = this._pointPos(p, lm);
+      if (!pos) return false;
       const dx = (joint.x - pos.x) / pos.rx;
       const dy = (joint.y - pos.y) / pos.ry;
       return dx * dx + dy * dy <= 1;
@@ -717,6 +728,7 @@
       if (!canvas || !(w > 0) || !(h > 0)) return;
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
+      this._aspect = h / w;
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, w, h);
       this._now = this._timeSec();
@@ -777,7 +789,7 @@
             const s = this._state[q.p.id];
             const hot = !s.armed || s.inside;
             const compact = placed.some((o, j) => j !== idx &&
-              Math.hypot(o.x - q.x, o.y - q.y) < q.rx + o.rx + 14);
+              Math.hypot(o.x - q.x, o.y - q.y) < (q.rx + o.rx) * 0.65);
             let cooldownRatio = 0;
             if (!s.armed && s.cooldownUntil > this._now) {
               const total = this._cooldownFor(this._activeGroup, this._activeAction);

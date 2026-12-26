@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css?v=20261225a" />
+  <link rel="stylesheet" href="css/style.css?v=20261226a" />
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -245,6 +245,7 @@
         <div class="action-flash" id="action-flash"></div>
       </div>
 
+      <div class="action-goals" id="action-goals"></div>
       <div class="task-list" id="task-list"></div>
       <!-- 命中飘字反馈 -->
       <div class="hit-pop" id="hit-pop"></div>
@@ -303,14 +304,14 @@
   <script src="js/china-map.js"></script>
   <script src="js/actions.js"></script>
   <script src="js/voice.js?v=20261225a"></script>
-  <script src="js/reward-points.js?v=20261225a"></script>
+  <script src="js/reward-points.js?v=20261226d"></script>
   <script src="js/levels.js?v=20261223b"></script>
   <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
   <script src="js/player-lock.js"></script>
   <script src="js/pose.js?v=20261225a"></script>
   <!-- B 方案多人适配器（依赖 pose.js 导出的 ActionDetector） -->
   <script src="js/tasks-pose-adapter.js?v=20261224j"></script>
-  <script src="js/game.js?v=20261225a"></script>
-  <script src="js/main.js?v=20261225a"></script>
+  <script src="js/game.js?v=20261226a"></script>
+  <script src="js/main.js?v=20261226a"></script>
 </body>
 </html>

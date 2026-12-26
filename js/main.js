@@ -1016,7 +1016,8 @@
       const goal = document.getElementById('goal-bubble');
       if (seg) {
         const remain = Math.max(0, Math.ceil(seg.duration - g.segmentElapsed));
-        goal.textContent = `${Actions.short(seg.action) || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
+        const prefix = seg.makeup ? `补做 · 还差 ${g.missingActions().length} 个 · ` : '';
+        goal.textContent = `${prefix}${Actions.short(seg.action) || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
         // 🔧 目标动作限定：换段时把当前目标动作同步给 Pose，
         // 只判该动作，避免上举等宽松判定抢占其他动作导致误判。
         if (this._lastTargetAction !== seg.action) {
@@ -1028,7 +1029,9 @@
         // 换段瞬间：舞台中央弹出大字动作提示（带 emoji，用 label 而非 full）
         if (this._lastSegIndex !== seg.index) {
           this._lastSegIndex = seg.index;
-          this._showActionFlash(`${Actions.label(seg.action) || seg.action} ×${seg.duration}秒`);
+          this._showActionFlash(
+            `${seg.makeup ? '补做 · ' : ''}${Actions.label(seg.action) || seg.action} ×${seg.duration}秒`
+          );
         }
       } else if (g.getState() === MF.Game.STATE.COUNTDOWN) {
         goal.textContent = '准备！';
@@ -1063,17 +1066,26 @@
         comboEl.classList.toggle('hot', g.combo >= 5);
       }
 
-      // 任务序列卡片：已完成 ✓ / 当前 ▶ / 待办
+      // 动作收集进度：本关要求的每种动作至少有效命中一次
+      const goals = document.getElementById('action-goals');
+      if (goals && g.level && g.getState() !== MF.Game.STATE.IDLE) {
+        goals.innerHTML = g.requiredActions().map(a => {
+          const done = g.completedActions.has(a);
+          return `<span class="goal-chip ${done ? 'done' : ''}">${Actions.icon(a)} ${Actions.short(a)}</span>`;
+        }).join('');
+      }
+
+      // 任务序列卡片：已完成 ✓ / 当前 ▶ / 待办（含运行时补做段）
       const taskList = document.getElementById('task-list');
       if (taskList && this.game.level && g.getState() !== MF.Game.STATE.IDLE) {
-        const seq = this.game.level.sequence;
+        const seq = g._segments || this.game.level.sequence;
         const from = Math.max(0, g.segmentIndex - 1);
         const segs = seq.slice(from, from + 4);
         taskList.innerHTML = segs.map((s, i) => {
           const idx = from + i;
           const cls = idx < g.segmentIndex ? 'done' : idx === g.segmentIndex ? 'current' : '';
           const icon = idx < g.segmentIndex ? '✓' : idx === g.segmentIndex ? '▶' : '·';
-          return `<span class="task-chip ${cls}"><span class="tc-icon">${icon}</span>${Actions.short(s.action) || s.action} ×${s.duration}s</span>`;
+          return `<span class="task-chip ${cls}"><span class="tc-icon">${icon}</span>${s.makeup ? '补做·' : ''}${Actions.short(s.action) || s.action} ×${s.duration}s</span>`;
         }).join('');
       }
     },
@@ -1195,30 +1207,45 @@
     _onGameResult(result) {
       this._stopHudTimer();
       this._hideAvatar3D();
-      // 保存打卡 + 最高分
-      Storage.addDailyLevel(Storage.dateKey(), result.level.id, result.score, result.stars);
-      Storage.setLevelBest(result.level.id, result.score, result.stars);
+      const req = result.requiredActions || [];
+      const missing = result.missingActions || [];
+      const cleared = result.cleared !== false;
+      const coverage = `${req.length - missing.length}/${req.length}`;
+
+      // 仅通关才保存打卡 + 最高分（未通关不解锁下一关）
+      if (cleared) {
+        Storage.addDailyLevel(Storage.dateKey(), result.level.id, result.score, result.stars);
+        Storage.setLevelBest(result.level.id, result.score, result.stars);
+      }
 
       const lv = result.level;
-      // 旅程印章：第 N 站 已完成
+      // 旅程印章：第 N 站 已完成 / 待补做
       const stamp = document.getElementById('result-stamp');
       if (stamp) {
         const idx = Levels.all.indexOf(lv) + 1;
-        stamp.textContent = idx > 0
-          ? `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成`
-          : `🎲 ${lv.name} · 已完成`;
+        stamp.textContent = cleared
+          ? (idx > 0 ? `${result.stars >= 2 ? '★' : '✦'} 第 ${idx} 站 · 已完成` : `🎲 ${lv.name} · 已完成`)
+          : (idx > 0 ? `第 ${idx} 站 · 待补做` : `${lv.name} · 待补做`);
       }
-      document.getElementById('result-title').textContent =
-        result.stars >= 2 ? '🎉 闯关成功！' : result.stars >= 1 ? '👍 完成挑战！' : '💪 继续加油！';
+      document.getElementById('result-title').textContent = cleared
+        ? (result.stars >= 2 ? '🎉 闯关成功！' : result.stars >= 1 ? '👍 完成挑战！' : '💪 继续加油！')
+        : '⚠️ 还有动作没完成';
       document.getElementById('result-score').textContent = result.score;
       document.getElementById('result-stars').textContent =
         '★'.repeat(result.stars) + '☆'.repeat(3 - result.stars);
-      document.getElementById('result-stats').innerHTML =
-        `有效动作 <b>${result.hitCount}/${result.totalSegs}</b> 段<br>` +
-        `完成率 <b>${Math.round(result.rate * 100)}%</b> · 用时 <b>${Math.round(result.duration)}s</b>`;
+      const stats = [
+        `有效动作 <b>${result.hitCount}/${result.totalSegs}</b> 段`,
+        `动作覆盖 <b>${coverage}</b> 种`,
+        `完成率 <b>${Math.round(result.rate * 100)}%</b> · 用时 <b>${Math.round(result.duration)}s</b>`,
+      ];
+      if (result.makeupCount) stats.push(`补做段 <b>${result.makeupCount}</b> 段`);
+      if (!cleared && missing.length) {
+        stats.push(`未完成：<b>${missing.map(a => Actions.icon(a) + Actions.full(a)).join('、')}</b>`);
+      }
+      document.getElementById('result-stats').innerHTML = stats.join('<br>');
 
-      // 下一关按钮
-      const nextId = Levels.nextId(lv.id);
+      // 下一关按钮（仅通关且已解锁时显示）
+      const nextId = cleared ? Levels.nextId(lv.id) : null;
       const nextBtn = document.getElementById('btn-next');
       if (nextId) {
         nextBtn.style.display = '';

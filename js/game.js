@@ -4,7 +4,10 @@
  * 状态机：idle → countdown(3s) → playing → result
  * 时间线：按 level.sequence 推进
  * 计分：命中当前 segment 动作 +10×combo（combo 连中 +1，断连重置）
- * 结束：result = { score, stars, level, geoBlurb, bgColor, emoji, maxScore, duration }
+ * 通关条件：本关 sequence 出现的每种动作至少有效命中一次；未覆盖则在运行时追加补做段
+ *           （每动作最多 2 轮，每段 8s，命中即提前结束），轮次耗尽仍未覆盖则未通关。
+ * 结束：result = { score, stars, cleared, requiredActions, missingActions, completedActions,
+ *                  makeupCount, level, maxScore, duration, ... }
  */
 (function (global) {
   'use strict';
@@ -41,6 +44,12 @@
       this._lastTick = 0;
       this._activeAction = null;       // 当前识别到的动作
       this._scoredSegs = new Set();     // 已计分的段号（每段最多计一次分）
+      // 通关条件：本关 sequence 出现的每种动作至少有效命中一次
+      this._segments = [];              // 运行时段序列（原 sequence + 补做段，不改 level 数据）
+      this.completedActions = new Set();// 本局已有效命中的动作 id
+      this._makeupRounds = {};          // 每个缺失动作已补做的轮数
+      this._makeupCount = 0;            // 本局追加的补做段总数
+      this._makeupSatisfied = false;    // 当前补做段已达成，待下一帧换段
 
       // 角色渲染
       this._charPose = 'idle';         // 当前动画姿态
@@ -137,6 +146,12 @@
       this._activeAction = null;
       // 🔧 已计分的段号集合（每段最多计一次分，见 feedAction）
       this._scoredSegs = new Set();
+      // 通关条件：运行时段序列与动作覆盖状态（每关/每局重置）
+      this._segments = lv.sequence ? lv.sequence.slice() : [];
+      this.completedActions = new Set();
+      this._makeupRounds = {};
+      this._makeupCount = 0;
+      this._makeupSatisfied = false;
       this.countdownRemain = 3;
       this.countdownPhase = 0;
       this._last3Warned = false;
@@ -217,6 +232,8 @@
         //   改为按 **段号** 去重：同一段无论做几次动作，只计第一次分。
         if (this._scoredSegs.has(this.segmentIndex)) return;
         this._scoredSegs.add(this.segmentIndex);
+        this.completedActions.add(actionType);
+        if (seg.makeup && actionType === seg.action) this._makeupSatisfied = true;
         this.combo += 1;
         const base = 10;
         const bonus = Math.min(this.combo - 1, 5) * 2;
@@ -374,8 +391,8 @@ triggerJump() {
       // 渲染（仅奖励区域与散花层，无游戏背景、无人物模型）
       this._render();
 
-      // 关卡结束
-      if (this.state === STATE.PLAYING && this.segmentIndex >= this.level.sequence.length) {
+      // 关卡结束（_segments 含运行时追加的补做段）
+      if (this.state === STATE.PLAYING && this.segmentIndex >= this._segments.length) {
         this._finish();
         return;
       }
@@ -388,6 +405,10 @@ triggerJump() {
       if (!seg) return;
       const segStart = this._segmentStartTime();
       this.segmentElapsed = this.elapsed - segStart;
+
+      // 补做段一旦有效命中即提前结束（达标立刻放行，不浪费体力）
+      const makeupDone = !!(this._makeupSatisfied && seg.makeup);
+      this._makeupSatisfied = false;
 
       // 新玩法：进入新阶段时点亮对应奖励点
       // ★ 把站立基线躯干高显式传给 RewardPoints，让它按体型缩放点位偏移/半径。
@@ -404,12 +425,12 @@ triggerJump() {
       // ⚠️ remain 用 Math.ceil，值为 3 会持续整整 1 秒（约 60 帧）。
       // 必须加一次性标记，否则每帧都入队一条「最后3秒」，把其它语音全部淹没。
       const remain = Math.ceil(seg.duration - this.segmentElapsed);
-      if (remain === 3 && !this._last3Warned) {
+      if (remain === 3 && !this._last3Warned && !makeupDone) {
         this._last3Warned = true;
         if (MF.Voice) MF.Voice.nextAction(seg.action, 3);
       }
 
-      if (this.segmentElapsed >= seg.duration) {
+      if (makeupDone || this.segmentElapsed >= seg.duration) {
         if (this._pointMode && MF.RewardPoints) {
           const stats = MF.RewardPoints.finishPhase();
           if (MF.Voice && typeof MF.Voice.phaseResult === 'function') MF.Voice.phaseResult(stats);
@@ -418,6 +439,8 @@ triggerJump() {
         this.segmentElapsed = 0;
         // 🔧 换段不用再重置防抖字段：计分去重改为按段号（_scoredSegs），天然互不影响
         this._last3Warned = false;     // 新段落允许再次播报「最后3秒」
+        // 原序列走完后，若还有动作未达成，追加补做段（有上限，防无限拖长）
+        this._appendMakeupSegmentsIfNeeded();
         // 播报下一个 segment 的动作
         const next = this._currentSegment();
         if (next && MF.Voice) {
@@ -428,12 +451,50 @@ triggerJump() {
 
     _segmentStartTime() {
       let t = 0;
-      for (let i = 0; i < this.segmentIndex; i++) t += this.level.sequence[i].duration;
+      for (let i = 0; i < this.segmentIndex; i++) t += this._segments[i].duration;
       return t;
     }
 
     _currentSegment() {
-      return this.level && this.level.sequence[this.segmentIndex];
+      return this.level && this._segments[this.segmentIndex];
+    }
+
+    /** 本关要求覆盖的动作集合（按 Actions.LIST 顺序，单一数据源） */
+    requiredActions() {
+      if (!this.level || !this.level.sequence) return [];
+      const set = new Set(this.level.sequence.map(s => s.action));
+      const order = MF.Actions && MF.Actions.LIST ? MF.Actions.LIST : [];
+      const known = order.filter(a => set.has(a));
+      const extra = [...set].filter(a => order.indexOf(a) < 0);
+      return known.concat(extra);
+    }
+
+    /** 尚未有效命中的本关动作 */
+    missingActions() {
+      return this.requiredActions().filter(a => !this.completedActions.has(a));
+    }
+
+    /**
+     * 原序列结束时检查动作覆盖：为每个缺失动作追加一个补做段。
+     * 每个动作最多补做 MAKEUP_MAX_ROUNDS 轮；轮次耗尽仍未命中则不再追加，进入未通关结算。
+     */
+    _appendMakeupSegmentsIfNeeded() {
+      if (this.segmentIndex < this._segments.length) return;
+      const MAKEUP_DURATION = 8;
+      const MAKEUP_MAX_ROUNDS = 2;
+      const missing = this.missingActions();
+      let added = 0;
+      for (const action of missing) {
+        const rounds = this._makeupRounds[action] || 0;
+        if (rounds >= MAKEUP_MAX_ROUNDS) continue;
+        this._makeupRounds[action] = rounds + 1;
+        this._segments.push({ action, duration: MAKEUP_DURATION, makeup: true });
+        this._makeupCount += 1;
+        added += 1;
+      }
+      if (added && MF.Voice && typeof MF.Voice.speak === 'function') {
+        MF.Voice.speak('补做还没完成的动作', { priority: 'high', rate: 1.05 });
+      }
     }
 
     _finish() {
@@ -442,21 +503,27 @@ triggerJump() {
       this._rafId = null;
       if (this._rewardCanvas) this._rewardCanvas.classList.remove('active');
 
+      // 通关条件：本关 sequence 出现的每种动作至少有效命中一次（补做上限耗尽则未通关）
+      const requiredActions = this.requiredActions();
+      const missingActions = this.missingActions();
+      const cleared = missingActions.length === 0;
+      const starOf = r => r >= 0.9 ? 3 : r >= 0.7 ? 2 : r >= 0.5 ? 1 : 0;
+
       let maxScore, hitCount, totalSegs, rate, stars;
       if (this._pointMode && MF.RewardPoints) {
-        // 新玩法：按有效触碰次数结算
+        // 新玩法：按有效触碰次数结算（补做段也算进期望总数，避免完成率虚高）
         const finalStats = MF.RewardPoints.finishPhase();
         if (MF.Voice && typeof MF.Voice.phaseResult === 'function' && finalStats.expected) {
           MF.Voice.phaseResult(finalStats);
         }
-        totalSegs = MF.RewardPoints.getExpectedTotal(this.level);
+        totalSegs = MF.RewardPoints.getExpectedTotal({ sequence: this._segments });
         hitCount = MF.RewardPoints.getTotalHits();
         rate = totalSegs ? Math.min(1, hitCount / totalSegs) : 0;
         maxScore = totalSegs * 10 + Math.min(totalSegs, 5) * 5;
-        stars = rate >= 0.9 ? 3 : rate >= 0.7 ? 2 : rate >= 0.5 ? 1 : 0;
+        stars = cleared ? starOf(rate) : 0;
       } else {
         // 旧玩法：每段最多计一次分
-        maxScore = this.level.sequence.reduce((s, seg, i) => {
+        maxScore = this._segments.reduce((s, seg, i) => {
           const combo = Math.min(i + 1, 6);
           const bonus = Math.min(combo - 1, 5) * 2;
           return s + 10 + bonus;
@@ -465,9 +532,9 @@ triggerJump() {
         const hitSegs = new Set();
         for (const h of this.hits) if (h.ok && h.seg != null) hitSegs.add(h.seg);
         hitCount = hitSegs.size;
-        totalSegs = this.level.sequence.length;
+        totalSegs = this._segments.length;
         rate = totalSegs ? Math.min(1, hitCount / totalSegs) : 0;
-        stars = rate >= 0.9 ? 3 : rate >= 0.7 ? 2 : rate >= 0.5 ? 1 : 0;
+        stars = cleared ? starOf(rate) : 0;
         this._lastEventCount = eventCount;
       }
 
@@ -481,11 +548,21 @@ triggerJump() {
         rate,
         duration: this.elapsed,
         level: this.level,
+        cleared,
+        requiredActions,
+        missingActions,
+        completedActions: [...this.completedActions],
+        makeupCount: this._makeupCount,
       };
 
       if (this.onResult) this.onResult(result);
-      // 关卡结束语音
-      if (MF.Voice) MF.Voice.levelComplete(stars, this.score);
+      // 关卡结束语音：未通关不播「关卡完成」
+      if (MF.Voice) {
+        if (cleared) MF.Voice.levelComplete(stars, this.score);
+        else if (typeof MF.Voice.speak === 'function') {
+          MF.Voice.speak(`还有 ${missingActions.length} 个动作没完成，再来一次吧`, { priority: 'high' });
+        }
+      }
     }
 
     // ========== 渲染（仅奖励区域与散花层，无游戏背景、无人物模型）==========
@@ -787,11 +864,19 @@ triggerJump() {
       const bonus = Math.min(this.combo - 1, 5) * 2;
       const gain = 10 + bonus;
       this.score += gain;
-      this._activeAction = info.action;
-      this._charPose = info.action;
+      const action = info && info.action;
+      if (action) this.completedActions.add(action);
+      const seg = this._currentSegment();
+      if (seg && seg.makeup && action === seg.action) this._makeupSatisfied = true;
+      this._activeAction = action;
+      this._charPose = action;
       this.hits.push({ action: info.action, ts: performance.now(), ok: true, seg: this.segmentIndex });
-      const x = (info.x || 0.5) * this.canvas.width;
-      const y = (info.y || 0.5) * this.canvas.height;
+      // 本分支游戏画布为 null，散花实际绘制在 reward-canvas 上
+      const rc = this._rewardCanvas || this.canvas;
+      const w = rc ? (rc.clientWidth || rc.width || 0) : (global.innerWidth || 0);
+      const h = rc ? (rc.clientHeight || rc.height || 0) : (global.innerHeight || 0);
+      const x = (info.x || 0.5) * w;
+      const y = (info.y || 0.5) * h;
       this._spawnHitParticles(x, y);
       if (this.onHit) this.onHit(this.combo, this.score, info, gain);
       if (MF.Voice && typeof MF.Voice.pointHit === 'function') MF.Voice.pointHit(this.combo, info.action);
@@ -799,8 +884,11 @@ triggerJump() {
 
     /** 命中时的粒子爆炸特效 */
     _spawnHitParticles(x, y) {
-      const cx = x != null ? x : this.canvas.width / 2;
-      const cy = y != null ? y : this.canvas.height / 2 - 60;
+      const rc = this._rewardCanvas || this.canvas;
+      const w = rc ? (rc.clientWidth || rc.width || 0) : (global.innerWidth || 0);
+      const h = rc ? (rc.clientHeight || rc.height || 0) : (global.innerHeight || 0);
+      const cx = x != null ? x : w / 2;
+      const cy = y != null ? y : h / 2 - 60;
       const color = this.level ? this.level.bgColor : '#4ade80';
       for (let i = 0; i < 20; i++) {
         const angle = (Math.PI * 2 * i) / 20;
@@ -854,9 +942,9 @@ triggerJump() {
     }
     getCurrentSegment() {
       if (!this.level || this.state !== STATE.PLAYING) return null;
-      const seg = this.level.sequence[this.segmentIndex];
+      const seg = this._segments[this.segmentIndex];
       if (!seg) return null;
-      return { ...seg, index: this.segmentIndex, total: this.level.sequence.length };
+      return { ...seg, index: this.segmentIndex, total: this._segments.length };
     }
     getCombo() { return this.combo; }
     getState() { return this.state; }

@@ -781,6 +781,33 @@ html, body {
   z-index: 10;
 }
 
+/* 动作收集：本关要求的每种动作至少有效命中一次 */
+.action-goals {
+  flex: 0 0 auto;
+  display: flex; gap: 6px; align-items: center;
+  padding: 6px 20px 0;
+  background: rgba(15,17,26,0.85);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.action-goals::-webkit-scrollbar { display: none; }
+.goal-chip {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 9px; border-radius: 14px;
+  font-size: 11px; color: var(--text-secondary);
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08);
+  white-space: nowrap;
+  transition: all 0.25s;
+}
+.goal-chip.done {
+  color: var(--accent);
+  background: rgba(74,222,128,0.14);
+  border-color: rgba(74,222,128,0.4);
+  font-weight: 700;
+}
+
 .task-list {
   flex: 0 0 auto;
   display: flex; gap: 8px;
@@ -1031,6 +1058,8 @@ html, body {
   .hud-item { font-size: 11px; }
   .goal-bubble { font-size: 15px; padding: 6px 14px; }
   .action-indicator { font-size: 13px; padding: 6px 14px; }
+  .action-goals { padding: 4px 10px 0; gap: 4px; }
+  .goal-chip { padding: 2px 7px; font-size: 10px; }
   .task-list { font-size: 12px; padding: 6px 10px; gap: 5px; }
   .task-chip { padding: 5px 9px; font-size: 11px; }
   .hud { padding: 8px 10px; }
