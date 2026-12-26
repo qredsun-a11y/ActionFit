@@ -25,6 +25,8 @@
     pose: null,        // MediaPipePoseAdapter 实例
     game: null,        // Game 实例
     _hudTimer: null,
+    skeletonVisible: false,  // 关卡画面真人 33 骨架叠加层开关，默认关闭
+    _skeletonCleared: true,  // pose-canvas 当前是否已清空
     gender: 'male',    // 角色性别（'male' | 'female'），进入游戏前选定
     GENDER_KEY: 'motionfit_gender',
 
@@ -207,7 +209,8 @@
         if (self.currentScreen === 'map') self._renderMap();
       });
 
-      // 游戏 HUD 退出
+      // 游戏 HUD 真人骨架显示开关 + 退出
+      document.getElementById('btn-skeleton-toggle').onclick = () => self._toggleSkeleton();
       document.getElementById('btn-quit').onclick = () => self._quitGame();
 
       // 结果页
@@ -1001,6 +1004,9 @@
       if (this._hudTimer) clearInterval(this._hudTimer);
       this._hudTimer = setInterval(() => this._updateHud(), 150);
 
+      // 同步骨架开关 UI 与画布（默认关闭，canvas 保持空白）
+      this._syncSkeletonToggle();
+
       // Pose 骨架绘制循环（切到游戏 canvas）
       if (this._skeletonLoopId) cancelAnimationFrame(this._skeletonLoopId);
       this._skeletonLoop();
@@ -1125,7 +1131,13 @@
 
     _skeletonLoop() {
       if (this.currentScreen !== 'game') return;
-      this.pose.drawSkeleton();
+      // 真人骨架叠加层受开关控制：关闭时仅清空画布，识别与奖励区域照常运行
+      if (this.skeletonVisible) {
+        if (this.pose && typeof this.pose.drawSkeleton === 'function') this.pose.drawSkeleton();
+        this._skeletonCleared = false;
+      } else if (!this._skeletonCleared) {
+        this._clearSkeletonCanvas();
+      }
       const lm = this.pose.lastLandmarks;
       const game = this.game;
       const rp = MF.RewardPoints;
@@ -1170,6 +1182,36 @@
       }
 
       this._skeletonLoopId = requestAnimationFrame(() => this._skeletonLoop());
+    },
+
+    /** 切换关卡画面真人 33 骨架点显示（默认关闭，不影响骨架识别与奖励区域） */
+    _toggleSkeleton() {
+      this.skeletonVisible = !this.skeletonVisible;
+      this._syncSkeletonToggle();
+    },
+
+    _syncSkeletonToggle() {
+      const btn = document.getElementById('btn-skeleton-toggle');
+      if (btn) {
+        btn.textContent = '骨架：' + (this.skeletonVisible ? '开' : '关');
+        btn.classList.toggle('on', !!this.skeletonVisible);
+        btn.setAttribute('aria-pressed', this.skeletonVisible ? 'true' : 'false');
+      }
+      if (this.skeletonVisible) {
+        if (this.pose && typeof this.pose.drawSkeleton === 'function') this.pose.drawSkeleton();
+        this._skeletonCleared = false;
+      } else {
+        this._clearSkeletonCanvas();
+      }
+    },
+
+    _clearSkeletonCanvas() {
+      const pc = document.getElementById('pose-canvas');
+      if (pc && typeof pc.getContext === 'function') {
+        const ctx = pc.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, pc.width, pc.height);
+      }
+      this._skeletonCleared = true;
     },
 
     /** 本分支不加载人物模型与立绘 */

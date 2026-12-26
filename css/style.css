@@ -200,6 +200,22 @@ html, body {
   font-size: 13px;
 }
 .btn-quit:hover { background: rgba(248,113,113,0.35); }
+/* HUD 真人骨架显示开关：默认关闭，开启时绿色高亮 */
+.btn-skeleton {
+  background: rgba(255,255,255,0.10);
+  color: var(--text-secondary);
+  border: 1px solid rgba(255,255,255,0.16);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn-skeleton:hover { background: rgba(255,255,255,0.18); }
+.btn-skeleton.on {
+  background: rgba(74, 222, 128, 0.20);
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #4ade80;
+}
 
 .tips {
   font-size: 12px;

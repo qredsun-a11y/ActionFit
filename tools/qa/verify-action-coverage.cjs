@@ -190,10 +190,12 @@ console.log('\n[6] 结果页存档门控与资源版本戳');
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   check('index.html 含 #action-goals 容器', html.indexOf('id="action-goals"') >= 0);
-  check('game.js/main.js/style.css 版本戳已升级为 20261226a',
-    /js\/game\.js\?v=20261226a/.test(html) &&
-    /js\/main\.js\?v=20261226a/.test(html) &&
-    /css\/style\.css\?v=20261226a/.test(html));
+  const stamps = ['js/game.js', 'js/main.js', 'css/style.css'].map(f => {
+    const m = html.match(new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)'));
+    return m ? m[1] : '';
+  });
+  check('game.js/main.js/style.css 版本戳已升级至 20261226a 及以后',
+    stamps.every(s => s >= '20261226a'));
 }
 
 console.log('\n' + '='.repeat(78));
