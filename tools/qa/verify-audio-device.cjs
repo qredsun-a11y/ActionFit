@@ -146,6 +146,21 @@ const assert = (cond, msg, extra) => {
   assert(gains.bgmGain > 0 && gains.sfxGain > 0, 'BGM/SFX 总线增益打开', gains);
   assert(reward === true, '奖励音效 playReward 成功合成', { reward, gains });
 
+  console.log('\n=== 3b. 高连击奖励音矩阵（防 REWARD_SCALE 越界） ===');
+  const matrix = await evJson(`(function(){
+    var a = MF.Audio, kinds = ['walk','jump','squat','armstretch'], fails = [], ok = 0;
+    for (var c = 1; c <= 12; c++) {
+      for (var i = 0; i < kinds.length; i++) {
+        a._lastRewardAt = -1;   // 绕过 60ms 同帧节流，专注测音阶边界
+        try { if (a.playReward(c, kinds[i]) !== true) fails.push(c + ':' + kinds[i] + ':false'); else ok++; }
+        catch (e) { fails.push(c + ':' + kinds[i] + ':' + e.message); }
+      }
+    }
+    return JSON.stringify({ ok: ok, fails: fails });
+  })()`);
+  assert(matrix.ok === 48 && (!matrix.fails || matrix.fails.length === 0),
+    '4 种动作 × combo 1..12 共 48 次奖励音全部无异常', matrix);
+
   console.log('\n=== 4. game.js 生命周期接线 ===');
   const life = await evJson(`(function(){
     var g = MF.App.game, a = MF.Audio;

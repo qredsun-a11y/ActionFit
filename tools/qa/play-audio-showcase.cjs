@@ -9,6 +9,10 @@
 'use strict';
 
 const WebSocket = require('ws');
+const fs = require('fs');
+const path = require('path');
+const LOCAL_HTML = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+const EXPECT_AUDIO_VER = (/\bjs\/audio\.js\?v=([0-9a-z]+)/.exec(LOCAL_HTML) || [])[1];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), ms))]);
 
@@ -37,6 +41,24 @@ const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(
   await send('Runtime.enable');
   await send('Page.enable');
   try { await send('Security.setIgnoreCertificateErrors', { ignore: true }); } catch (e) {}
+  try { await send('Network.setCacheDisabled', { cacheDisabled: true }); } catch (e) {}
+  try { await send('Network.clearBrowserCache'); } catch (e) {}
+  const origin = (tabs[0].url.match(/^https?:\/\/[^/]+/) || ['https://192.168.101.15:8443'])[0];
+  try { await send('Browser.setPermission', { permission: { name: 'camera' }, setting: 'granted', origin }); } catch (e) {}
+  const url = origin + '/?v=showcase' + Date.now();
+  console.log('NAV=' + url);
+  await send('Page.navigate', { url });
+  for (let i = 0; i < 40; i++) {
+    await sleep(500);
+    if (await ev('!!(window.MF && MF.Audio && MF.App && MF.App.game)') === true) break;
+  }
+  const loadedVer = await ev(`(function(){var s=document.querySelector('script[src*="js/audio.js"]');return s?s.getAttribute('src'):'';})()`);
+  console.log('AUDIO_SRC=' + loadedVer + ' (expect ?v=' + EXPECT_AUDIO_VER + ')');
+  if (!String(loadedVer).includes('?v=' + EXPECT_AUDIO_VER)) {
+    console.log('FATAL 设备未加载最新 audio.js 版本戳');
+    process.exit(1);
+  }
+  let warns = 0;
   await ev(`(function(){
     var old = document.getElementById('qa-audio-showcase-banner');
     if (old) old.remove();
@@ -56,7 +78,7 @@ const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(
   };
   const playReward = async (combo, action) => {
     const ok = await ev(`MF.Audio.playReward(${combo}, ${JSON.stringify(action)})`);
-    if (ok !== true) console.log('  [WARN] playReward 未发声:', combo, action, ok);
+    if (ok !== true) { warns++; console.log('  [WARN] playReward 未发声:', combo, action, ok); }
   };
 
   // trusted 手势解锁 AudioContext（CDP Runtime.evaluate 不算用户手势）
@@ -138,7 +160,8 @@ const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(
     await sleep(2200);
 
     await banner('试听完毕 · 请反馈 BGM 音量 / 音色与语音是否冲突');
-    console.log('\nDONE');
+    console.log('\nDONE, warns=' + warns);
+    if (warns > 0) process.exitCode = 1;
   } finally {
     await ev(`(function(){
       var a = MF.Audio, d = document.getElementById('qa-audio-showcase-banner');

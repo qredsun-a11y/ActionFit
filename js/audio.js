@@ -38,8 +38,8 @@
   // 第 0 / 16 步柔和铺底和弦
   const PADS = { 0: [60, 67], 16: [57, 64] };
 
-  // 奖励音效音阶（相对 C5 的半音数）
-  const REWARD_SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+  // 奖励音效音阶（相对 C5 的半音数）；高连击最多取到 base+6，须留足 6 个高位
+  const REWARD_SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31];
   // 动作类型 → 音阶偏移，让不同动作获得的奖励音有可辨色彩
   const KIND_OFFSET = { step: 0, vertical: 2, pose: -1, arm: 3 };
 
@@ -268,13 +268,14 @@
       const kind = (MF.Actions && typeof MF.Actions.kind === 'function')
         ? MF.Actions.kind(action) : null;
       const offset = KIND_OFFSET[kind] || 0;
-      const base = Math.max(0, Math.min(REWARD_SCALE.length - 3, (Math.max(1, combo) - 1) + offset));
+      // base 上限预留 6 个音阶位，保证 combo>=6 的 4 音和声不越界（否则 NaN 频率令 _chime 抛错）
+      const base = Math.max(0, Math.min(REWARD_SCALE.length - 7, (Math.max(1, combo) - 1) + offset));
       const notes = [base, base + 2];
       if (combo >= 3) notes.push(base + 4);
-      if (combo >= 6) notes.push(Math.min(REWARD_SCALE.length - 1, base + 6));
+      if (combo >= 6) notes.push(base + 6);
 
       notes.forEach((idx, i) => {
-        const hz = midiToHz(72 + REWARD_SCALE[idx]);
+        const hz = midiToHz(72 + REWARD_SCALE[Math.min(idx, REWARD_SCALE.length - 1)]);
         this._chime(hz, now + i * 0.055, 0.34 - i * 0.02, 0.20 / (1 + i * 0.25));
       });
       return true;
