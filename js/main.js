@@ -1002,6 +1002,11 @@
       if (MF.RewardPoints && typeof MF.RewardPoints.lockLayout === 'function') {
         const locked = MF.RewardPoints.lockLayout(pose.lastLandmarks);
         console.log('[StartLevel] lockLayout=' + locked + ' scale=' + (MF.RewardPoints._scale || 1));
+        // 阶段1：把开局锁定的真人双踝中点同步给多人主角锁定层（脚锚一经设定不随帧漂移）
+        if (locked && pose._playerLock && typeof pose._playerLock.setFootAnchor === 'function'
+            && MF.RewardPoints._zoneLayout && MF.RewardPoints._zoneLayout.ankleMid) {
+          pose._playerLock.setFootAnchor(MF.RewardPoints._zoneLayout.ankleMid);
+        }
       }
       if (MF.Voice) MF.Voice.ready(lv && lv.name);
       this.game.start();
