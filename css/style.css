@@ -800,11 +800,9 @@ html, body {
 /* 动作收集：本关要求的每种动作至少有效命中一次 */
 .action-goals {
   flex: 0 0 auto;
-  display: flex; gap: 6px; align-items: center;
-  padding: 6px 20px 0;
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  padding: 6px 20px 4px;
   background: rgba(15,17,26,0.85);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .action-goals::-webkit-scrollbar { display: none; }
 .goal-chip {
