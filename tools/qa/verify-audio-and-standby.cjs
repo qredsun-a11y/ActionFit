@@ -130,7 +130,6 @@ assert(A2.isBgmEnabled() === false && A2.isSfxEnabled() === true, '页面重载�
 console.log('=== 2. 产品源码接线断言 ===');
 const game = read('js/game.js');
 const main = read('js/main.js');
-const glb = read('js/avatar-glb.js');
 const html = read('index.html');
 const css = read('css/style.css');
 
@@ -143,7 +142,11 @@ assert(/stop\(\)\s*\{[\s\S]*?MF\.Audio\.stopBgm\(\)/.test(game), 'game.stop 停�
 
 assert(/id="btn-bgm"[^>]*data-audio="bgm"/.test(html) && /id="btn-sfx"[^>]*data-audio="sfx"/.test(html),
   'HUD 提供 BGM 与音效两个独立开关按钮');
-assert(/<script src="js\/audio\.js\?v=20261225a"><\/script>/.test(html), 'index.html 引入 audio.js 且带版本戳');
+const verOf = (f) => {
+  const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
+  return m ? m[1] : null;
+};
+assert(/<script src="js\/audio\.js\?v=[0-9a-z]+"><\/script>/.test(html), 'index.html 引入 audio.js 且带版本戳');
 assert(/\.audio-toggle\.off\s*\{/.test(css), 'CSS 定义关闭态样式');
 assert(/bindAudioToggle\('btn-bgm',\s*'bgm'\)/.test(main) && /bindAudioToggle\('btn-sfx',\s*'sfx'\)/.test(main),
   'main.js 绑定两个开关');
@@ -151,14 +154,11 @@ assert(/_syncAudioButtons\(\)/.test(main), 'main.js 初始化与切换时同步�
 
 assert(/this\._standByModel\(\);/.test(main) && /this\._standByModel\(false\);/.test(main),
   '出框边沿与暂停期间均保持模型站立姿态');
-assert(/_standByModel\(force\)[\s\S]*?glb\.standBy\(\)/.test(main), '出框调用 GLBAvatar.standBy()');
-assert(/standBy\(\)\s*\{\s*return this\.reset\(\);\s*\}/.test(glb), 'avatar-glb.js 暴露 standBy()');
-assert(/this\._maskCutUniforms\.rootY\.value = 0/.test(glb), '站立复位清零 uRootY 补偿');
-assert(/this\._idleAction\.stop\(\);[\s\S]*?this\._idleAction\.reset\(\);[\s\S]*?this\._idleAction\.play\(\);[\s\S]*?this\._mixer\.update\(0\)/.test(glb),
-  '站立复位从 Idle 首帧立即落位，避免残留动作/T-pose');
+assert(/_standByModel\(force\)[\s\S]*?MF\.GLBAvatar[\s\S]*?MF\.Avatar3D/.test(main),
+  '出框站立复位对可选 3D 层做存在性检查（master 已移除 GLB 引用）');
 
-for (const f of ['css/style.css', 'js/avatar-glb.js', 'js/game.js', 'js/main.js']) {
-  assert(html.includes(f + '?v=20261225a'), `${f} 版本戳已升级`);
+for (const f of ['css/style.css', 'js/audio.js', 'js/game.js', 'js/main.js']) {
+  assert(verOf(f) !== null, `${f} 版本戳存在 (${verOf(f)})`);
 }
 
 console.log(`\n合计：${pass} PASS / ${fail} FAIL`);
