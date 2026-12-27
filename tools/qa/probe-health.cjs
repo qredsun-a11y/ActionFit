@@ -39,11 +39,13 @@ const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Network.enable');
+  try { await send('Security.setIgnoreCertificateErrors', { ignore: true }); } catch (e) {}
   try { await send('Network.setCacheDisabled', { cacheDisabled: true }); } catch (e) {}
   try { await send('Network.clearBrowserCache'); } catch (e) {}
-  try { await send('Browser.grantPermissions', { permissions: [{ name: 'camera' }], origin: 'https://192.168.101.10:8443' }); } catch (e) {}
+  const origin = (tabs[0].url.match(/^https?:\/\/[^/]+/) || ['https://192.168.101.15:8443'])[0];
+  try { await send('Browser.setPermission', { permission: { name: 'camera' }, setting: 'granted', origin }); } catch (e) {}
 
-  const url = 'https://192.168.101.10:8443/?v=health' + Date.now();
+  const url = origin + '/?v=health' + Date.now();
   console.log('NAV=' + url);
   await send('Page.navigate', { url });
 
