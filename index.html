@@ -310,6 +310,9 @@
   <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
   <script src="js/player-lock.js?v=20261227a"></script>
   <script src="js/pose.js?v=20261225a"></script>
+  <!-- Tasks Vision ESM 桥接：异步加载 vision_bundle.mjs 并挂到 MF.TasksVision；
+       漏加载会使 ?multi=1 在 start() 时必降级单人 A（B 通道从未真正启用） -->
+  <script src="js/tasks-pose-bridge.js?v=20261227a"></script>
   <!-- B 方案多人适配器（依赖 pose.js 导出的 ActionDetector） -->
   <script src="js/tasks-pose-adapter.js?v=20261224j"></script>
   <script src="js/game.js?v=20261227b"></script>
