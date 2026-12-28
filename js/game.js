@@ -423,19 +423,29 @@ triggerJump() {
         const det = MF.App && MF.App.pose && MF.App.pose.detector;
         const torsoH = det && det.baseline ? det.baseline.torsoHeight : null;
         MF.RewardPoints.beginPhase(seg.action, seg.duration, torsoH);
+        // 奖励区出现与首段/换段动作口令同帧触发：
+        // 按段时长设独占窗口、按剩余时长裁剪口令长度、换段强抢占清掉上一段遗留语音
+        if (MF.Voice) {
+          MF.Voice.nextAction(seg.action, {
+            durationSec: seg.duration,
+            remainingSec: Math.max(0, seg.duration - this.segmentElapsed),
+          });
+        }
       }
 
-      // 快结束时语音提醒（最后 3 秒）
+      // 快结束时语音提醒（最后 3 秒）：只播「最后3秒」，不再重复动作名（杜绝「原地、原地」）
       // ⚠️ remain 用 Math.ceil，值为 3 会持续整整 1 秒（约 60 帧）。
       // 必须加一次性标记，否则每帧都入队一条「最后3秒」，把其它语音全部淹没。
       const remain = Math.ceil(seg.duration - this.segmentElapsed);
       if (remain === 3 && !this._last3Warned && !makeupDone) {
         this._last3Warned = true;
-        if (MF.Voice) MF.Voice.nextAction(seg.action, 3);
+        if (MF.Voice) MF.Voice.speak('最后3秒', { rate: 1.05, priority: 'high' });
       }
 
       if (makeupDone || this.segmentElapsed >= seg.duration) {
         if (this._pointMode && MF.RewardPoints) {
+          // 段末主动清掉本段未播完的命中/提示，防止串到下一段（最后一道防线）
+          if (MF.Voice && typeof MF.Voice.cancel === 'function') MF.Voice.cancel();
           const stats = MF.RewardPoints.finishPhase();
           if (MF.Voice && typeof MF.Voice.phaseResult === 'function') MF.Voice.phaseResult(stats);
         }
@@ -445,11 +455,7 @@ triggerJump() {
         this._last3Warned = false;     // 新段落允许再次播报「最后3秒」
         // 原序列走完后，若还有动作未达成，追加补做段（有上限，防无限拖长）
         this._appendMakeupSegmentsIfNeeded();
-        // 播报下一个 segment 的动作
-        const next = this._currentSegment();
-        if (next && MF.Voice) {
-          MF.Voice.nextAction(next.action);
-        }
+        // 下一段动作口令统一由 beginPhase 处播报，避免同一动作重复入队
       }
     }
 

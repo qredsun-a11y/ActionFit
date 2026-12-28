@@ -2,7 +2,7 @@
  * verify-multiperson-lock-headless.cjs —— 阶段1 L3 headless 验收（零真人）
  * ============================================================
  * 在真实页面里以 ?multi=1 打开，核对：
- *   ① 版本戳与加载源码：player-lock.js?v=20261227a / main.js?v=20261227c
+ *   ① 版本戳与加载源码：player-lock.js?v=20261227a / main.js?v=20261228v
  *   ② MF.App.pose 进入 TasksPoseAdapter（numPoses=3）或就地降级原因可控
  *   ③ 页面内 PlayerLock 含 setFootAnchor/footDistance，脚锚口径 0.16/0.22
  *   ④ 页面内合成多人骨架重放：校准期拒锁(S2)、下蹲贴锚不误切(S5)、脚被裁不误切(S6)
@@ -43,13 +43,13 @@ const { sleep } = boot;
   })()`);
 
   add('版本戳 player-lock.js?v=20261227a', info.links.some(u => u.includes('player-lock.js?v=20261227a')), info.links.find(u => u.includes('player-lock.js')));
-  add('版本戳 main.js?v=20261227c', info.links.some(u => u.includes('main.js?v=20261227c')), info.links.find(u => u.includes('main.js')));
+  add('版本戳 main.js?v=20261228v', info.links.some(u => u.includes('main.js?v=20261228v')), info.links.find(u => u.includes('main.js')));
   add('B 通道启用（TasksPoseAdapter, numPoses=3）', info.adapter === 'TasksPoseAdapter' && info.numPoses === 3, `${info.adapter} numPoses=${info.numPoses} fallback=${info.fallbackReason}`);
   add('PlayerLock 含脚锚 API', info.hasSetFootAnchor && info.hasFootDistance);
   add('脚锚口径 0.16 / 0.22', info.rx === 0.16 && info.ry === 0.22, `${info.rx} / ${info.ry}`);
 
   const srcCheck = await c.ev(`(function(){
-    return fetch('js/main.js?v=20261227c').then(r => r.text()).then(s => ({
+    return fetch('js/main.js?v=20261228v').then(r => r.text()).then(s => ({
       sync: s.indexOf('setFootAnchor(MF.RewardPoints._zoneLayout.ankleMid)') >= 0
     }));
   })()`);

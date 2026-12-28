@@ -210,6 +210,55 @@
         if (self.currentScreen === 'map') self._renderMap();
       });
 
+      // 地图 header ☰ 二级站点面板（零 JS 改动复用 #map-levels 的 _renderLevelChips）
+      const stationsPanel = document.getElementById('stations-panel');
+      const btnStations = document.getElementById('btn-stations');
+      const closeStations = () => {
+        if (!stationsPanel) return;
+        stationsPanel.classList.remove('open');
+        if (btnStations) btnStations.setAttribute('aria-expanded', 'false');
+      };
+      if (btnStations && stationsPanel) {
+        btnStations.onclick = () => {
+          const open = stationsPanel.classList.toggle('open');
+          btnStations.setAttribute('aria-expanded', open ? 'true' : 'false');
+          if (open) {
+            const closeBtn = document.getElementById('btn-stations-close');
+            if (closeBtn) closeBtn.focus();
+          }
+        };
+        const closeBtn = document.getElementById('btn-stations-close');
+        if (closeBtn) closeBtn.onclick = closeStations;
+        stationsPanel.onclick = (e) => { if (e.target === stationsPanel) closeStations(); };
+      }
+      self._closeStations = closeStations;
+
+      // 游戏 ⚙ 设置面板（单入口，暂停/恢复与出框看门共用状态互不串扰）
+      const settingsSheet = document.getElementById('settings-sheet');
+      const settingsBackdrop = document.getElementById('settings-backdrop');
+      const btnSettings = document.getElementById('btn-settings');
+      const btnSettingsClose = document.getElementById('btn-settings-close');
+      if (btnSettings) btnSettings.onclick = () => self._openSettings();
+      if (btnSettingsClose) btnSettingsClose.onclick = () => self._closeSettings();
+      if (settingsBackdrop) settingsBackdrop.onclick = () => self._closeSettings();
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (self._settingsPaused) self._closeSettings();
+        else if (stationsPanel && stationsPanel.classList.contains('open')) closeStations();
+      });
+
+      // TTS 冷启动/被系统吞句时的降级兜底：本地即时提示音 + 屏幕大字，不让反馈缺席
+      if (MF.Voice) {
+        MF.Voice.onFallback = (text) => {
+          if (MF.Audio && MF.Audio.isSfxEnabled && MF.Audio.isSfxEnabled()) {
+            try { MF.Audio.playReward(1); } catch (e) {}
+          }
+          if (self.currentScreen === 'game' && typeof self._showActionFlash === 'function') {
+            self._showActionFlash(text);
+          }
+        };
+      }
+
       // 游戏 HUD 真人骨架显示开关 + 退出
       document.getElementById('btn-skeleton-toggle').onclick = () => self._toggleSkeleton();
       document.getElementById('btn-quit').onclick = () => self._quitGame();
@@ -431,8 +480,13 @@
         btn.innerHTML =
           `<span class="chip-top">第${i + 1}站 · ${state}</span>` +
           `<span class="chip-emoji">${unlocked ? lv.emoji : '🔒'}</span>` +
-          `<span class="chip-name"></span>` + starHTML;
-        btn.querySelector('.chip-name').textContent = lv.name;
+          `<span class="chip-name"></span>` +
+          `<span class="chip-meta"></span>` + starHTML;
+        // 完整关卡名（含季节）与难度/时长/最佳成绩直接可见，不只藏在 title 悬浮提示里
+        btn.querySelector('.chip-name').textContent = lv.fullName;
+        btn.querySelector('.chip-meta').textContent =
+          `${this._difficultyLabel(lv.difficulty)} · ${lv.totalDuration}秒` +
+          (done ? ` · ${best.score}分` : '');
         btn.onclick = () => {
           if (!Levels.isUnlocked(lv.id)) {
             const prev = Levels.get(lv.unlockPrev);
@@ -640,9 +694,9 @@
         const unlocked = Levels.isUnlocked(lv.id);
         const isCurrent = !!currentLv && lv.id === currentLv.id;
 
-        ctx.font = 'bold 12px system-ui';
-        const boxW = ctx.measureText(lv.name).width + 10;
-        const boxH = 20;
+        ctx.font = 'bold 15px system-ui';
+        const boxW = ctx.measureText(lv.name).width + 12;
+        const boxH = 22;
         const candidates = [pos.y + 26, pos.y - 20, pos.y + 44, pos.y - 38, pos.y + 62, pos.y - 56];
         let ly = candidates[0];
         for (const cy of candidates) {
@@ -663,9 +717,12 @@
         }
 
         ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-        ctx.shadowColor = 'rgba(0,0,0,0.95)'; ctx.shadowBlur = 4;
-        ctx.font = 'bold 12px system-ui';
-        ctx.fillStyle = isCurrent ? '#ffd0a8' : unlocked ? '#f5f5fa' : 'rgba(160,168,192,0.55)';
+        ctx.font = 'bold 15px system-ui';
+        ctx.lineJoin = 'round'; ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(11,14,23,0.92)';
+        ctx.strokeText(lv.name, pos.x, ly);
+        ctx.shadowColor = 'rgba(0,0,0,0.95)'; ctx.shadowBlur = 6;
+        ctx.fillStyle = isCurrent ? '#ffd0a8' : unlocked ? '#f5f5fa' : 'rgba(203,211,232,0.72)';
         ctx.fillText(lv.name, pos.x, ly);
         ctx.shadowBlur = 0;
       });
@@ -764,18 +821,41 @@
       document.getElementById('mc-meta').textContent =
         `${lv.seasonLabel ? lv.seasonLabel + '季 · ' : ''}${this._difficultyLabel(lv.difficulty)} · 共 ${lv.totalDuration}秒`;
 
-      // timeline（动作图标/名称统一取自 MF.Actions 单一数据源）
+      // timeline（横向彩色动作序列带：按动作族着色，保留全部原节点，段数 >12 隐藏 emoji）
       const timeline = document.getElementById('mc-timeline');
-      timeline.innerHTML = lv.sequence.map((seg, i) => `
-        <div class="mc-step">
-          <div class="mc-step-num">${i+1}</div>
-          <div class="mc-step-icon">${Actions.icon(seg.action) || '🎯'}</div>
-          <div class="mc-step-action">${Actions.full(seg.action) || seg.action}</div>
-          <div class="mc-step-time">${seg.duration}秒</div>
-        </div>
-      `).join('');
+      const many = lv.sequence.length > 12;
+      timeline.classList.toggle('many', many);
+      timeline.innerHTML = lv.sequence.map((seg, i) => {
+        const icon = Actions.icon(seg.action) || '🎯';
+        const full = Actions.full(seg.action) || seg.action;
+        const label = `第 ${i + 1} 段 · ${full} · ${seg.duration}秒`;
+        return `<div class="mc-step" data-action="${seg.action}" title="${label}" aria-label="${label}">` +
+          `<div class="mc-step-num">${i+1}</div>` +
+          `<div class="mc-step-icon">${icon}</div>` +
+          `<div class="mc-step-action">${full}</div>` +
+          `<div class="mc-step-time">${seg.duration}秒</div>` +
+          `</div>`;
+      }).join('');
 
-      // 关卡描述（来自 data-level-bg 的地理特色）
+      // 首段预告条 + 本关必做动作 4×2 网格
+      const used = new Set(lv.sequence.map(s => s.action));
+      const required = Actions.LIST.filter(a => used.has(a));
+      const first = lv.sequence[0];
+      const preview = document.getElementById('mc-preview');
+      if (preview && first) {
+        preview.textContent = `第 1 段 · ${Actions.icon(first.action)} ${Actions.full(first.action) || first.action} · ${first.duration}秒`;
+      }
+      const grid = document.getElementById('mc-actions-grid');
+      if (grid) {
+        grid.innerHTML = required.map(a =>
+          `<div class="mc-action-cell" data-action="${a}" title="${Actions.full(a) || a}">` +
+          `<span class="mc-action-emoji">${Actions.icon(a)}</span>` +
+          `<span class="mc-action-name">${Actions.short(a)}</span>` +
+          `</div>`
+        ).join('');
+      }
+
+      // 关卡描述（来自 data-level-bg 的地理特色）+ 动作覆盖口径
       const desc = {
         hainan: '椰林碧海，感受夏天的活力！',
         donghai: '浪涛灯塔，春天沿海岸线运动。',
@@ -788,7 +868,8 @@
         changbai: '冰天雪地，全身动起来！',
         sichuan: '天府之国，悠闲健身。',
       };
-      document.getElementById('mc-desc').textContent = desc[lv.id] || '跟着动作提示完成这些运动吧！';
+      const baseDesc = desc[lv.id] || '跟着动作提示完成这些运动吧！';
+      document.getElementById('mc-desc').textContent = `至少覆盖 ${required.length} 种动作 · ${baseDesc}`;
 
       // 显示 + 绑定开始按钮（先解绑避免重复绑定）
       card.classList.remove('hidden');
@@ -811,6 +892,13 @@
       const NEED_STABLE = 12;
       let calibrated = false;
       let autoStartTimer = null;
+      let skipAllowed = false;
+      // 校准重试时按钮可能残留上一轮的 enabled 状态，必须显式复位，
+      // 否则「靠边不进入下一步」会被手动点击绕过。
+      const calBtn = document.getElementById('cal-start-btn');
+      calBtn.disabled = true;
+      calBtn.classList.remove('ready');
+      document.getElementById('cal-btn-text').textContent = '等待骨架匹配…';
 
       // 启动摄像头（共用 this.pose，只开一次）
       // 🔧 真机踩坑：MediaPipe 的 `await this.pose.initialize()`（wasm 实例化 + 模型加载）
@@ -883,7 +971,6 @@
       const text = document.getElementById('cal-text');
       const barBody = document.getElementById('cal-bar-body');
       const barPos = document.getElementById('cal-bar-pos');
-      const calBtn = document.getElementById('cal-start-btn');
       const calBtnText = document.getElementById('cal-btn-text');
 
       pose.onPose = (landmarks, ts) => {
@@ -891,16 +978,36 @@
         if (!landmarks || !landmarks[11]) return;
         const visibleCount = landmarks.filter(p => (p.visibility || 0) > 0.3).length;
         const bodyScore = visibleCount / landmarks.length;
-        const centerX = (landmarks[11].x + landmarks[12].x) / 2;
         const centerY = (landmarks[11].y + landmarks[12].y) / 2;
         const armSpan = Math.abs(landmarks[11].x - landmarks[12].x);
         const bodyWidthOK = armSpan > 0.06 && armSpan < 0.28;
-        const centerOK = centerX > 0.3 && centerX < 0.7 && centerY > 0.25 && centerY < 0.7;
+        const sideHint = this._centerSideHint(landmarks);
+        const centerOK = !sideHint && centerY > 0.25 && centerY < 0.7;
         const posScore = (bodyWidthOK ? 0.6 : 0) + (centerOK ? 0.4 : 0);
 
         barBody.style.width = (bodyScore * 100).toFixed(0) + '%';
         barPos.style.width = (posScore * 100).toFixed(0) + '%';
         const totalScore = (bodyScore + posScore) / 2;
+
+        // 靠近左右两侧：即使全身可见、肩宽达标也不允许通过校准/自动开始，
+        // 必须先给出方向性居中提醒，避免贴边进关导致出框保护解除段内锁定。
+        if (sideHint) {
+          stableFrames = 0;
+          if (autoStartTimer && !calibrated) {
+            clearTimeout(autoStartTimer);
+            autoStartTimer = null;
+          }
+          // 靠边时禁止手动点「开始闯关」绕过拦截；仅在已开放 8s 跳过兜底后保留跳过入口
+          if (!skipAllowed) {
+            calBtn.disabled = true;
+            calBtn.classList.remove('ready');
+            calBtnText.textContent = '请先站到画面中间';
+          }
+          dot.className = 'cal-status-dot ok';
+          text.textContent = '⚠️ ' + sideHint.text;
+          this._speakCenterHint(sideHint.text);
+          return;
+        }
 
         if (totalScore > 0.7) {
           stableFrames++;
@@ -952,6 +1059,7 @@
       // 8 秒后如果还没校准成功，允许跳过（避免卡死）
       setTimeout(() => {
         if (token !== this._calToken) return;
+        skipAllowed = true;
         if (!calibrated && calBtn.disabled) {
           calBtn.disabled = false;
           calBtn.classList.add('ready');
@@ -998,6 +1106,7 @@
       this.game.loadLevel(lv, null);
       // 锁定出框保护站位；奖励区域本身每帧跟随真人，不冻结
       this._zonePaused = false;
+      this._sidePaused = false;
       this._zoneVoiceAt = 0;
       if (MF.RewardPoints && typeof MF.RewardPoints.lockLayout === 'function') {
         const locked = MF.RewardPoints.lockLayout(pose.lastLandmarks);
@@ -1008,6 +1117,7 @@
           pose._playerLock.setFootAnchor(MF.RewardPoints._zoneLayout.ankleMid);
         }
       }
+      // 只清上一局遗留语音队列，不排队播报；首段动作口令由 game.js beginPhase 抢占直达
       if (MF.Voice) MF.Voice.ready(lv && lv.name);
       this.game.start();
 
@@ -1045,8 +1155,13 @@
       const goal = document.getElementById('goal-bubble');
       if (seg) {
         const remain = Math.max(0, Math.ceil(seg.duration - g.segmentElapsed));
-        const prefix = seg.makeup ? `补做 · 还差 ${g.missingActions().length} 个 · ` : '';
-        goal.textContent = `${prefix}${Actions.short(seg.action) || seg.action} ${seg.index + 1}/${seg.total} · 剩${remain}秒`;
+        const short = Actions.short(seg.action) || seg.action;
+        // 两级字号：动作 24px/800 + 进度与秒数 16px/700 实色 #2a1400，360/393 均不截断；
+        // 补做状态由 #task-list .current 与 game.js 语音承担，不再挤占气泡
+        if (goal) {
+          goal.innerHTML = `${short} <small>${seg.index + 1}/${seg.total} · ${remain}s</small>`;
+          goal.setAttribute('data-action', seg.action);
+        }
         // 🔧 目标动作限定：换段时把当前目标动作同步给 Pose，
         // 只判该动作，避免上举等宽松判定抢占其他动作导致误判。
         if (this._lastTargetAction !== seg.action) {
@@ -1063,9 +1178,9 @@
           );
         }
       } else if (g.getState() === MF.Game.STATE.COUNTDOWN) {
-        goal.textContent = '准备！';
+        if (goal) { goal.removeAttribute('data-action'); goal.textContent = '准备！'; }
       } else {
-        goal.textContent = '闯关完成';
+        if (goal) { goal.removeAttribute('data-action'); goal.textContent = '闯关完成'; }
       }
       // 进度条 + 数字
       const pct = Math.round(g.getProgress() * 100);
@@ -1167,6 +1282,37 @@
       }
     },
 
+    /** ⚙ 设置面板：单入口打开，暂停时间线（与出框看门 _zonePaused 独立） */
+    _openSettings() {
+      if (this._settingsPaused) return;
+      const sheet = document.getElementById('settings-sheet');
+      const backdrop = document.getElementById('settings-backdrop');
+      const btn = document.getElementById('btn-settings');
+      if (this.game && typeof this.game.pause === 'function') this.game.pause();
+      this._settingsPaused = true;
+      if (sheet) sheet.classList.add('open');
+      if (backdrop) backdrop.classList.add('open');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+      const closeBtn = document.getElementById('btn-settings-close');
+      if (closeBtn) closeBtn.focus();
+    },
+
+    /** 关闭设置面板：仅在未被出框看门暂停时恢复游戏 */
+    _closeSettings() {
+      const sheet = document.getElementById('settings-sheet');
+      const backdrop = document.getElementById('settings-backdrop');
+      const btn = document.getElementById('btn-settings');
+      const wasPaused = !!this._settingsPaused;
+      this._settingsPaused = false;
+      if (sheet) sheet.classList.remove('open');
+      if (backdrop) backdrop.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (wasPaused && !this._zonePaused && !this._sidePaused && this.game && typeof this.game.resume === 'function') {
+        this.game.resume();
+      }
+      if (btn) btn.focus();
+    },
+
     /** 同步 HUD 音频开关外观（与 MF.Audio 持久化状态一致） */
     _syncAudioButtons() {
       const a = MF.Audio;
@@ -1189,7 +1335,32 @@
       if (now - (this._zoneVoiceAt || 0) <= 2500) return;
       this._zoneVoiceAt = now;
       this._lastZoneHint = hint;
-      if (MF.Voice) MF.Voice.speak(hint, { priority: 'high', rate: 1.0 });
+      if (MF.Voice) {
+        // 出框已冻结时间线：先停掉正在播的动作口令，再强制播报方向语音。
+        // 否则会被 nextAction 的独占窗口静默，表现为「活动区域规则失效」。
+        MF.Voice.cancel();
+        MF.Voice.speak(hint, { force: true, rate: 1.0 });
+      }
+    },
+
+    /** 骨架靠近画面左右两侧时返回方向性居中提示，否则返回 null */
+    _centerSideHint(lm) {
+      if (!lm || !lm[11] || !lm[12]) return null;
+      const sx = (lm[11].x + lm[12].x) / 2;
+      const hx = (lm[23] && lm[24]) ? (lm[23].x + lm[24].x) / 2 : sx;
+      const cx = (sx + hx) / 2;
+      if (cx < 0.32) return { dir: 'left', text: '太靠左，请往右站到画面中间' };
+      if (cx > 0.68) return { dir: 'right', text: '太靠右，请往左站到画面中间' };
+      return null;
+    },
+
+    /** 居中提醒语音（普通优先级，不抢占动作口令；节流避免反复念） */
+    _speakCenterHint(text) {
+      const now = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      if (now - (this._centerVoiceAt || 0) <= 2600) return;
+      this._centerVoiceAt = now;
+      if (MF.Voice) MF.Voice.speak(text, { rate: 1.0 });
     },
 
     _skeletonLoop() {
@@ -1206,31 +1377,54 @@
       const rp = MF.RewardPoints;
       const gs = game ? game.state : null;
       const inGame = gs === 'countdown' || gs === 'playing' || gs === 'paused';
+      // 离开关卡时清掉上一局的暂停/方向残留（否则 idle 页仍留着旧方向文案）
+      if (!inGame && rp) {
+        rp._zoneInside = true; rp._zoneDir = null;
+        this._zonePaused = false; this._sidePaused = false;
+      }
 
-      // ── 活动区域看门：双脚踝离开校准站位 → 暂停时间线 + 方向语音；回框 → 自动恢复 ──
+      // ── 靠边居中提醒：骨架靠近左右两侧时常驻大字条 + 语音，并暂停时间线 ──
+      const sideHint = inGame && lm && lm.length ? this._centerSideHint(lm) : null;
+      const hintEl = document.getElementById('center-hint');
+      if (hintEl) {
+        const msg = sideHint ? '⚠️ ' + sideHint.text : '';
+        if (hintEl.textContent !== msg) hintEl.textContent = msg;
+        hintEl.classList.toggle('show', !!sideHint);
+      }
+      // 出框暂停时已有 _speakZoneHint 播报方向语音，避免两条语音互相打架
+      if (sideHint && !(gs === 'paused' && this._zonePaused)) {
+        this._speakCenterHint(sideHint.text);
+      }
+
+      // ── 活动区域看门 + 靠边拦截：双脚踝离开校准站位或骨架靠边 → 暂停时间线；回中/回框 → 自动恢复 ──
       // 摄像头与骨架检测全程不停，否则无法检测真人是否回来。
-      if (inGame && rp && lm && lm.length && rp._zoneLayout) {
-        const zd = rp.zoneDelta(lm);
-        const inside = zd.inside;
-        rp._zoneInside = inside;
-        if (!inside && gs !== 'paused') {
-          if (game.pause && game.pause()) {
-            this._zonePaused = true;
-            this._standByModel();
-            this._speakZoneHint(rp);
-          }
-        } else if (!inside && gs === 'paused' && this._zonePaused) {
-          // 暂停期间保持站立姿态，防止残留姿态驱动（同时更新方向语音）
-          this._standByModel(false);
+      const inside = (inGame && rp && lm && lm.length && rp._zoneLayout)
+        ? rp.zoneDelta(lm).inside : true;
+      if (inGame && rp) rp._zoneInside = inside;
+      const needPause = inGame && (!!sideHint || !inside);
+      if (needPause && gs !== 'paused') {
+        if (game && game.pause && game.pause()) {
+          this._zonePaused = !inside;
+          this._sidePaused = !!sideHint;
+          this._standByModel();
+          if (!inside && rp) this._speakZoneHint(rp);
+        }
+      } else if (needPause && gs === 'paused' && (this._zonePaused || this._sidePaused)) {
+        // 暂停期间保持站立姿态，防止残留姿态驱动（同时更新方向语音）
+        this._standByModel(false);
+        this._zonePaused = !inside;
+        this._sidePaused = !!sideHint;
+        if (!inside && rp && this._zonePaused) {
           const hint = (rp._zoneDir && rp._zoneDir.text) || '请回到活动区域';
           if (hint !== this._lastZoneHint) this._speakZoneHint(rp);
-        } else if (inside && gs === 'paused' && this._zonePaused) {
-          if (game.resume && game.resume()) {
-            this._zonePaused = false;
-            this._zoneVoiceAt = 0;
-            this._lastZoneHint = null;
-            if (MF.Voice) MF.Voice.speak('欢迎回来，继续', { priority: 'high', rate: 1.0 });
-          }
+        }
+      } else if (!needPause && gs === 'paused' && (this._zonePaused || this._sidePaused)) {
+        if (game && game.resume && game.resume()) {
+          this._zonePaused = false;
+          this._sidePaused = false;
+          this._zoneVoiceAt = 0;
+          this._lastZoneHint = null;
+          if (MF.Voice) MF.Voice.speak('欢迎回来，继续', { priority: 'high', rate: 1.0 });
         }
       }
 
@@ -1289,6 +1483,8 @@
     _stopHudTimer() {
       if (this._hudTimer) { clearInterval(this._hudTimer); this._hudTimer = null; }
       if (this._skeletonLoopId) { cancelAnimationFrame(this._skeletonLoopId); this._skeletonLoopId = null; }
+      const hintEl = document.getElementById('center-hint');
+      if (hintEl) { hintEl.classList.remove('show'); hintEl.textContent = ''; }
     },
 
     _stopPoseIfRunning() {
@@ -1296,6 +1492,14 @@
       // 防止"返回地图/退出后旧定时器触发 goGame 误启动关卡"。
       this._calToken = (this._calToken || 0) + 1;
       this._zonePaused = false;
+      this._settingsPaused = false;
+      const sheet = document.getElementById('settings-sheet');
+      const backdrop = document.getElementById('settings-backdrop');
+      if (sheet) sheet.classList.remove('open');
+      if (backdrop) backdrop.classList.remove('open');
+      const btnSettings = document.getElementById('btn-settings');
+      if (btnSettings) btnSettings.setAttribute('aria-expanded', 'false');
+      if (this._closeStations) this._closeStations();
       if (this._calSkeletonLoopId) { cancelAnimationFrame(this._calSkeletonLoopId); this._calSkeletonLoopId = null; }
       if (this.pose) { this.pose.onPose = null; try { this.pose.stop(); } catch (e) {} }
       this._stopHudTimer();
@@ -1350,7 +1554,9 @@
       if (!cleared && missing.length) {
         stats.push(`未完成：<b>${missing.map(a => Actions.icon(a) + Actions.full(a)).join('、')}</b>`);
       }
-      document.getElementById('result-stats').innerHTML = stats.join('<br>');
+      const statsEl = document.getElementById('result-stats');
+      statsEl.innerHTML = stats.join('<br>');
+      statsEl.title = stats.join(' · ').replace(/<[^>]+>/g, '');
 
       // 下一关按钮（仅通关且已解锁时显示）
       const nextId = cleared ? Levels.nextId(lv.id) : null;
@@ -1374,7 +1580,21 @@
     // =========================================================
     // 打卡日历 Calendar
     // =========================================================
-    calYear: 0, calMonth: 0,
+    // 日历年月：默认取当前真实日期，避免 0 年 1 月这类非法初始态
+    calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
+    CAL_MIN_YEAR: 1970, CAL_MAX_YEAR: 2100,
+
+    /** 校验日历年月，非法/越界时回落到当前日期（防绕过 showCalendar 直接渲染） */
+    _ensureCalDate() {
+      const now = new Date();
+      if (!Number.isInteger(this.calYear)
+          || this.calYear < this.CAL_MIN_YEAR || this.calYear > this.CAL_MAX_YEAR) {
+        this.calYear = now.getFullYear();
+      }
+      if (!Number.isInteger(this.calMonth) || this.calMonth < 0 || this.calMonth > 11) {
+        this.calMonth = now.getMonth();
+      }
+    },
     showCalendar() {
       this._stopPoseIfRunning();
       const now = new Date();
@@ -1384,12 +1604,17 @@
       this.switchScreen('calendar');
     },
     _shiftMonth(delta) {
-      this.calMonth += delta;
-      if (this.calMonth < 0) { this.calMonth = 11; this.calYear -= 1; }
-      if (this.calMonth > 11) { this.calMonth = 0; this.calYear += 1; }
+      this._ensureCalDate();
+      // 按总月数平移并夹紧到 [1970-01, 2100-12]，杜绝负年份与连续越界
+      const min = this.CAL_MIN_YEAR * 12;
+      const max = this.CAL_MAX_YEAR * 12 + 11;
+      const total = Math.max(min, Math.min(max, this.calYear * 12 + this.calMonth + delta));
+      this.calYear = Math.floor(total / 12);
+      this.calMonth = total % 12;
       this._renderCalendar();
     },
     _renderCalendar() {
+      this._ensureCalDate();
       // 标题
       document.getElementById('cal-title').textContent = `${this.calYear} 年 ${this.calMonth + 1} 月`;
 
@@ -1441,7 +1666,7 @@
           el.style.fontWeight = '600';
           el.style.color = 'var(--text-secondary)';
           el.style.background = 'transparent';
-          el.style.fontSize = '11px';
+          el.style.fontSize = '14px';
         } else if (c.type === 'other') {
           el.classList.add('day-other');
         } else if (c.type === 'full') {

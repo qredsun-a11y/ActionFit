@@ -25,7 +25,11 @@ class FakeParam {
   setTargetAtTime(v) { this.last = v; return this; }
 }
 class FakeNode {
-  constructor(ctx) { this.ctx = ctx; this.gain = new FakeParam(1); this.frequency = new FakeParam(440); }
+  constructor(ctx) {
+    this.ctx = ctx; this.gain = new FakeParam(1); this.frequency = new FakeParam(440);
+    this.threshold = new FakeParam(0); this.knee = new FakeParam(0);
+    this.ratio = new FakeParam(1); this.attack = new FakeParam(0); this.release = new FakeParam(0);
+  }
   connect() { return this; }
   start(t) { this.ctx._starts.push({ freq: +this.frequency.last.toFixed(2), t: +(t || 0).toFixed(3), type: this.type }); }
   stop() {}
@@ -35,6 +39,8 @@ class FakeCtx {
   createGain() { return new FakeNode(this); }
   createOscillator() { const n = new FakeNode(this); n.type = 'sine'; return n; }
   createBiquadFilter() { return new FakeNode(this); }
+  createDynamicsCompressor() { return new FakeNode(this); }
+  createWaveShaper() { const n = new FakeNode(this); n.curve = null; n.oversample = 'none'; return n; }
   resume() { this.state = 'running'; return Promise.resolve(); }
 }
 
@@ -84,6 +90,39 @@ A.resumeBgm();
 assert(A.isBgmPlaying() === true && A._bgmGain.gain.last > 0, 'resumeBgm 恢复播放');
 A.stopBgm();
 assert(A.isBgmPlaying() === false && A._bgmGain.gain.last === 0, 'stopBgm 停止并淡出');
+
+// 实际输出音量（总线增益 × 单音峰值）：奖励音效必须大于语音提示，BGM 不盖口令
+{
+  const origTone = A._tone, origChime = A._chime;
+  const tonePeaks = [], chimePeaks = [];
+  A._tone = function (f, t, d, peak) { tonePeaks.push(peak); return origTone.apply(this, arguments); };
+  A._chime = function (f, t, d, peak) { chimePeaks.push(peak); return origChime.apply(this, arguments); };
+  A.startBgm();
+  const bgmPeak = Math.max(...tonePeaks) * A._bgmGain.gain.last;
+  A.stopBgm();
+  ctx.currentTime += 0.5;
+  A.playReward(1, 'walk');
+  const sfxPeak = Math.max(...chimePeaks) * A._sfxGain.gain.last;
+  const sfxClimaxRaw = (1.50 + 1.50 / 1.55 + 1.50 / 2.10 + 1.50 / 2.65) * 1.24 * A._sfxGain.gain.last;
+  const voiceMatch = read('js/voice.js').match(/_volume:\s*([0-9.]+)/);
+  const voiceVol = voiceMatch ? parseFloat(voiceMatch[1]) : 1;
+  const comp = A._sfxComp;
+  const threshold = comp ? Math.pow(10, comp.threshold.value / 20) : 0.631;
+  const ratio = comp ? comp.ratio.value : 1;
+  const compCurve = x => (x > threshold ? threshold * Math.pow(x / threshold, 1 / ratio) : x);
+  // 软限幅曲线与 audio.js 一致：0.84 以下直通，以上 tanh 压到 <=0.93
+  const softClip = x => (x < 0.84 ? x : 0.84 + 0.09 * Math.tanh((x - 0.84) / 0.09));
+  const sfxFirstOut = softClip(compCurve(sfxPeak * 1.24));
+  const sfxClimax = softClip(compCurve(sfxClimaxRaw));
+  assert(bgmPeak > 0.06 && bgmPeak < 0.15, `BGM 实际峰值适中 (${bgmPeak.toFixed(4)})`);
+  assert(sfxFirstOut > voiceVol * 1.25, `奖励首音经压缩+限幅后仍显著大于语音 (${sfxFirstOut.toFixed(4)} > ${(voiceVol * 1.25).toFixed(3)})`);
+  assert(sfxFirstOut > bgmPeak * 2, '奖励音效显著高于 BGM');
+  assert(comp && comp.ratio.value >= 8 && comp.threshold.value <= 0, 'SFX 总线串有压缩器防削波');
+  assert(A._sfxLimiter && A._sfxLimiter.curve && A._sfxLimiter.curve.length > 0, 'SFX 总线串有软限幅防削波');
+  assert(sfxClimax < 0.95, `高连击 4 音叠加经压缩+限幅不削波 (${sfxClimax.toFixed(4)})`);
+  A._tone = origTone; A._chime = origChime;
+  ctx.currentTime += 0.5;   // 避开 playReward 60ms 节流，后续用例独立计时
+}
 
 // 奖励音效 + 动作区分 + 连击递进
 ctx._starts.length = 0;

@@ -53,8 +53,11 @@ function findChrome() {
 }
 
 async function httpAlive(url) {
-  try { const r = await fetch(url, { signal: AbortSignal.timeout(2000) }); return r.ok; }
-  catch (e) { return false; }
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    await r.arrayBuffer();   // Node 22 undici：未消费的响应体会在 Parser.finish 触发断言崩溃
+    return r.ok;
+  } catch (e) { return false; }
 }
 
 /** 确保页面可访问；不可达则用 python -m http.server 自启 */

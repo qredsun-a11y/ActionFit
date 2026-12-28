@@ -4,7 +4,7 @@
  * 前置：HTTPS 8443 运行 + adb forward tcp:19222 localabstract:chrome_devtools_remote
  *       + 手机解锁、允许摄像头权限、人站 1.5~2m 全身入镜
  * 流程：
- *   ① 禁用缓存 reload，核对加载版本戳与源码（player-lock.js?v=20261227a、main.js?v=20261227c）
+ *   ① 禁用缓存 reload，核对加载版本戳与源码（player-lock.js?v=20261227a、main.js?v=20261228v）
  *   ② 核对 TasksPoseAdapter（numPoses=3）与 _startLevel 脚锚同步
  *   ③ 点 mc-start-btn 等校准锁定；GLB ready && visible 后立刻 game.state='idle' 冻结时间线
  *   ④ 用真机实时骨架 + 注入虚拟路人（旁观 / 双脚贴锚）逐帧验证选人不误切
@@ -114,7 +114,7 @@ async function tabs() {
   add('样式表生效（cssRules>0 / .screen fixed）', cssReady);
   const links = await ev('(function(){return Array.prototype.map.call(document.scripts, function(s){return s.getAttribute("src")||"";});})()');
   add('版本戳 player-lock.js?v=20261227a', links.some(u => u.includes('player-lock.js?v=20261227a')));
-  add('版本戳 main.js?v=20261227c', links.some(u => u.includes('main.js?v=20261227c')));
+  add('版本戳 main.js?v=20261228v', links.some(u => u.includes('main.js?v=20261228v')));
 
   for (const [name, needle] of [['player-lock.js', 'setFootAnchor'], ['main.js', 'setFootAnchor(MF.RewardPoints._zoneLayout.ankleMid)']]) {
     let src = '', url = '';

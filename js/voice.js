@@ -12,10 +12,8 @@
 
   const MF = global.MF = global.MF || {};
 
-  // 动作 → 差异化口令（播报用，走/跑在识别上靠抬腿幅度+节奏区分，需明确提示差异）
-  // 🔧 走/跑在识别上靠「抬腿幅度 + 左右交替节奏」区分，光说动作名玩家不知道差别在哪，
-  //   实测按「原地踏步」提示做时抬腿幅度可低到 0.03 躯干高以下（判不出走）。
-  //   提示要明确给出与「跑」的差异：走=中等抬腿+平稳节奏，跑=高抬腿+快节奏。
+  // 动作 → 差异化提示（仅用于屏幕文字；语音改为短口令，避免长句排队拖慢提示）
+  // 走/跑在识别上靠「抬腿幅度 + 左右交替节奏」区分，屏幕提示需明确两者差异。
   const ACTION_HINT = {
     walk: '抬腿到中等高度，节奏平稳',
     run: '抬腿要高，节奏要快',
@@ -26,12 +24,19 @@
     _lastVoices: null,    // 缓存的语音列表
     _rate: 1.15,          // 语速（正常偏快）
     _pitch: 1.0,          // 音调
-    _volume: 1.0,         // 音量
+    _volume: 0.70,        // 口令音量：低于奖励音效首音 0.92，保证命中「叮」声不被语音盖住
     _lastText: '',        // 上一句播报文本（同句节流用）
     _lastAt: 0,           // 上一句播报时间
-    _lastCancelAt: 0,     // 上次 cancel() 时间（防连续 cancel 吞掉紧随其后的 speak）
+    _lastCancelAt: 0,     // 上次 cancel() 时间（诊断用）
+    _speakSeq: 0,         // 单调序号：延后发声时只让最新一句生效，杜绝旧句覆盖新句
+    _pendingTimer: null,  // 延后发声定时器（cancel 时必须一并清掉）
+    _actionLockUntil: 0,  // 动作口令独占窗口截止（期间命中/提示类播报静默，不抢占）
     _ttsUnlocked: false,  // 真实用户手势已解锁 TTS（onstart 置位）
     _ttsError: null,      // 最近一次 TTS 错误（诊断用，如 not-allowed）
+    _fallbackTimer: null, // TTS 首句 onstart 超时看门狗
+    _lastFallbackText: '',
+    _lastFallbackAt: 0,
+    onFallback: null,     // 外部兜底回调 (text, opts)：TTS 未及时发声时播本地提示音 + 大字
 
     /** 初始化：等语音引擎加载完成（异步） */
     init() {
@@ -55,10 +60,14 @@
     },
 
     /** 预热：在真实用户手势回调栈内发一句极短可听语音以解锁 TTS。
-     *  纯 volume=0 静音 utterance 在 Android Chrome 上不会建立 speechSynthesis 的用户激活。 */
+     *  纯 volume=0 静音 utterance 在 Android Chrome 上不会建立 speechSynthesis 的用户激活。
+     *  同时刷新 getVoices()，避免中文语音表未就绪拖慢首句合成。 */
     _warmUp() {
       if (!this._enabled || this._ttsUnlocked) return;
       try {
+        const synth = window.speechSynthesis;
+        const voices = synth.getVoices();
+        if (voices && voices.length) this._lastVoices = voices;
         const u = new SpeechSynthesisUtterance('开始');
         u.lang = 'zh-CN';
         u.rate = 1.2;
@@ -67,8 +76,21 @@
         if (v) u.voice = v;
         u.onstart = () => { this._ttsUnlocked = true; this._ttsError = null; };
         u.onerror = (e) => { this._ttsError = (e && e.error) || 'unknown'; };
-        window.speechSynthesis.speak(u);
+        synth.speak(u);
       } catch (e) {}
+    },
+
+    /** TTS 超时/报错降级：不让提示音缺席，交给外部播本地音效 + 屏幕大字 */
+    _handleFallback(text, opts) {
+      const now = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      if (text === this._lastFallbackText && now - this._lastFallbackAt < 500) return;
+      this._lastFallbackText = text;
+      this._lastFallbackAt = now;
+      console.warn('[Voice] TTS 未及时发声，触发降级兜底:', text, this._ttsError);
+      if (typeof this.onFallback === 'function') {
+        try { this.onFallback(text, opts || {}); } catch (e) {}
+      }
     },
 
     /** 是否支持 */
@@ -88,48 +110,116 @@
       return v;
     },
 
-    /** 播报主入口 */
+    /** 清空 TTS 首句超时看门狗 */
+    _clearFallbackWatchdog() {
+      if (this._fallbackTimer != null) { clearTimeout(this._fallbackTimer); this._fallbackTimer = null; }
+    },
+
+    /** 统一时钟 */
+    _now() {
+      return (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+    },
+
+    /** 播报主入口
+     *  opts.kind === 'action'   动作口令（设置独占窗口，最高优先）
+     *  opts.force === true      换段/重开强制抢占，无视独占窗口与同句节流
+     *  opts.priority === 'high' 抢占旧队列；普通优先级不抢占、仅入队
+     */
     speak(text, opts) {
       if (!this._enabled) return;
-      if (!('speechSynthesis' in window)) return;
+      if (!('speechSynthesis' in window)) { this._handleFallback(text, opts); return; }
       opts = opts || {};
+      const now = this._now();
+      const force = !!opts.force;
+      const high = force || opts.priority === 'high';
 
-      // 防御：同一句话短时间内不重复入队。
-      // 帧循环里若误触发多次（如「最后3秒」），没有这层保护会把队列塞满。
-      const now = (typeof performance !== 'undefined' && performance.now)
-        ? performance.now() : Date.now();
-      if (text === this._lastText && now - this._lastAt < 800) return;
+      // 防御：同一句话短时间内不重复入队（帧循环误触发时不塞满队列）
+      if (!force && text === this._lastText && now - this._lastAt < 800) return;
+
+      // 动作口令独占窗口：命中/未命中/错点/出框提示一律静默，绝不掐断「原地走/原地跑」
+      if (now < this._actionLockUntil && opts.kind !== 'action' && !force) return;
+
       this._lastText = text;
       this._lastAt = now;
+      if (opts.kind === 'action') {
+        const segDur = opts.durationSec != null ? opts.durationSec : 5;
+        this._actionLockUntil = now + Math.min(1200, segDur * 250);
+      }
+
+      this._clearFallbackWatchdog();
+      // 每次新播报递增序号：此前延后待发的旧句会因序号不符而作废
+      this._speakSeq += 1;
+      const seq = this._speakSeq;
+      if (this._pendingTimer != null) { clearTimeout(this._pendingTimer); this._pendingTimer = null; }
 
       try {
+        const synth = window.speechSynthesis;
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'zh-CN';
         u.rate = opts.rate != null ? opts.rate : this._rate;
         u.pitch = opts.pitch != null ? opts.pitch : this._pitch;
         u.volume = opts.volume != null ? opts.volume : this._volume;
 
-        // 选语音
-        const v = this._pickZhVoice();
+        // 选语音（如就绪表为空再取一次，避免异步 voiceschanged 尚未到达）
+        let v = this._pickZhVoice();
+        if (!v) {
+          const fresh = synth.getVoices();
+          if (fresh && fresh.length) { this._lastVoices = fresh; v = this._pickZhVoice(); }
+        }
         if (v) u.voice = v;
 
-        // 优先级高的打断队列（如 "糟糕" 打断 "非常好"）。
-        // ★ Android Chrome 上连续 cancel() 会连同紧随其后的 speak() 一起吞掉，
-        //   故加 350ms 节流：同帧重复 cancel 不执行，保证新句能真正入队发声。
-        if (opts.priority === 'high' && now - this._lastCancelAt > 350) {
-          window.speechSynthesis.cancel();
+        let started = false;
+        let canceled = false;
+        u.onstart = () => {
+          started = true;
+          this._ttsUnlocked = true;
+          this._ttsError = null;
+          this._clearFallbackWatchdog();
+        };
+        u.onerror = (e) => {
+          this._ttsError = (e && e.error) || 'unknown';
+          this._clearFallbackWatchdog();
+          if (seq !== this._speakSeq || canceled) return;
+          if (this._ttsError !== 'canceled' && this._ttsError !== 'interrupted') {
+            this._handleFallback(text, opts);
+          }
+        };
+        // 700ms 内仍未 onstart：视为引擎冷启动失败/被系统吞句，立即本地兜底
+        this._fallbackTimer = setTimeout(() => {
+          this._fallbackTimer = null;
+          if (!started && seq === this._speakSeq) this._handleFallback(text, opts);
+        }, 700);
+
+        if (high) {
+          // 串行抢占：无条件 cancel 旧队列，再延后 50ms 发声，规避 Android Chrome
+          // 同帧 cancel + speak 吞句；单调序号保证「连续多条抢占」只播最后一句，
+          // 不会出现上一轮「100ms 节流漏 cancel → 两句互相截断（原地、原地）」。
+          canceled = true;
+          synth.cancel();
           this._lastCancelAt = now;
+          this._pendingTimer = setTimeout(() => {
+            this._pendingTimer = null;
+            if (seq !== this._speakSeq) return;
+            canceled = false;
+            try { synth.speak(u); } catch (e) {}
+          }, 50);
+        } else {
+          synth.speak(u);
         }
-        u.onstart = () => { this._ttsUnlocked = true; this._ttsError = null; };
-        u.onerror = (e) => { this._ttsError = (e && e.error) || 'unknown'; };
-        window.speechSynthesis.speak(u);
       } catch (e) {
+        this._clearFallbackWatchdog();
         console.warn('[Voice] 播报失败:', e.message);
+        this._handleFallback(text, opts);
       }
     },
 
-    /** 清空队列 */
+    /** 清空队列（不播报，用于开局/换段清旧句；必须同时作废延后待发句） */
     cancel() {
+      this._clearFallbackWatchdog();
+      this._speakSeq += 1;
+      if (this._pendingTimer != null) { clearTimeout(this._pendingTimer); this._pendingTimer = null; }
+      this._actionLockUntil = 0;
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     },
 
@@ -141,17 +231,39 @@
       else this.speak('出发！', { priority: 'high', rate: 1.3, pitch: 1.2 });
     },
 
-    /** 新 segment 开始：下一个动作提示 */
-    nextAction(action, remaining) {
-      const zh = MF.Actions.say(action);
-      const hint = ACTION_HINT[action];
-      const tail = hint ? '，' + hint : '';
-      if (remaining != null && remaining < 5) {
-        // 高优先级：打断遗留播报，保证这句唯一且准时
-        this.speak(`${zh}${tail}，最后${remaining}秒`, { rate: 1.0, priority: 'high' });
-      } else {
-        this.speak(`好，下一段：${zh}${tail}`, { rate: 1.0 });
+    /** 动作提示文案（供屏幕大字/兜底复用，不进语音队列） */
+    actionHint(action) { return ACTION_HINT[action] || ''; },
+
+    /** 新 segment 开始：短口令 + 独占窗口 + 时间预算
+     *  nextAction(action, 3) 兼容旧「最后3秒」调用，但不再重复动作名（杜绝「原地、原地」）。
+     *  nextAction(action, { durationSec, remainingSec }) 按段剩余时长裁剪口令长度。
+     */
+    nextAction(action, remaining, extra) {
+      if (typeof remaining === 'number') {
+        this.speak(`最后${remaining}秒`, { rate: 1.05, priority: 'high' });
+        return;
       }
+      const opts = Object.assign(
+        {},
+        (remaining && typeof remaining === 'object') ? remaining : null,
+        extra || null
+      );
+      const remainingSec = opts.remainingSec;
+      // 段剩余不足 1s：不排队，交给屏幕大字 + 本地音效
+      if (remainingSec != null && remainingSec < 1.0) return;
+      let text = MF.Actions.say(action);
+      if (remainingSec != null && remainingSec < 2.5) {
+        const short = MF.Actions.short(action);
+        if (short) text = short;
+      }
+      // force 强抢占：换段时无条件清掉上一段遗留语音，独占窗口按段时长自适应（≤1.2s）
+      this.speak(text, {
+        rate: 1.1,
+        priority: 'high',
+        force: true,
+        kind: 'action',
+        durationSec: opts.durationSec != null ? opts.durationSec : 5,
+      });
     },
 
     /** 命中（加分） */
@@ -170,38 +282,37 @@
       this.speak('注意！撞到了', { priority: 'high', pitch: 0.8 });
     },
 
-    /** 新玩法：触碰奖励点（里程碑式播报，避免频繁吵闹） */
+    /** 新玩法：触碰奖励点（普通优先级不抢占，动作口令独占窗口内静默；
+     *  combo=1 不播报，避免走/跑段每秒命中把「原地走/原地跑」掐成「原地」） */
     pointHit(combo) {
-      if (combo === 1) {
-        this.speak('命中！', { rate: 1.3, pitch: 1.2 });
-      } else if (combo === 3) {
-        this.speak('漂亮，三连击！', { rate: 1.25, pitch: 1.2 });
+      if (combo === 3) {
+        this.speak('三连击！', { rate: 1.25, pitch: 1.2 });
       } else if (combo === 6) {
-        this.speak('完美，六连击！', { rate: 1.3, pitch: 1.25 });
+        this.speak('六连击！', { rate: 1.3, pitch: 1.25 });
       } else if (combo >= 9 && combo % 3 === 0) {
-        this.speak(`${combo}连击，太强了！`, { rate: 1.3, pitch: 1.25 });
+        this.speak(`${combo}连击！`, { rate: 1.3, pitch: 1.25 });
       }
     },
 
-    /** 新玩法：当前阶段长时间未命中 */
+    /** 新玩法：当前阶段长时间未命中（不抢占动作口令） */
     pointMiss(action, hint) {
       this.speak(hint || '碰到发光的点', { rate: 1.05, pitch: 0.95 });
     },
 
-    /** 新玩法：碰到了非当前点位 */
+    /** 新玩法：碰到了非当前点位（不抢占动作口令） */
     wrongPoint() {
-      this.speak('注意看发光的点', { rate: 1.0, pitch: 0.95 });
+      this.speak('注意发光的点', { rate: 1.05, pitch: 0.95 });
     },
 
-    /** 新玩法：阶段结束播报 */
+    /** 新玩法：阶段结束播报（走串行延后调度；若紧接着换段，会被下一段 force 覆盖而不起音半句） */
     phaseResult(stats) {
       if (!stats || !stats.expected) return;
       if (stats.perfect) {
         this.speak('全中！太棒了！', { rate: 1.25, pitch: 1.2, priority: 'high' });
       } else if (!stats.hits) {
-        this.speak('这一段没拿到奖励，继续加油', { rate: 1.0, pitch: 0.9 });
+        this.speak('继续加油', { rate: 1.05, pitch: 0.9, priority: 'high' });
       } else {
-        this.speak(`这一段拿到 ${stats.hits} 次奖励`, { rate: 1.1 });
+        this.speak(`拿到 ${stats.hits} 次奖励`, { rate: 1.1, priority: 'high' });
       }
     },
 
@@ -234,11 +345,9 @@
       });
     },
 
-    /** 热身 / 开始提示 */
+    /** 开局准备：只清上一局遗留队列，不排队播报（首段动作口令由 nextAction 抢占直达） */
     ready(levelName) {
-      // 重玩/换关时清空上一局遗留队列，避免旧语音延后播出造成「同一句连播」
       this.cancel();
-      this.speak(`准备好，进入 ${levelName || '关卡'}`, { rate: 1.0, pitch: 1.05 });
     },
   };
 

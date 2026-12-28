@@ -14,19 +14,16 @@
  *   snd=0            → 派发分支没进（video/pose/running 有问题）
  *   res>0 且 lm=0    → 结果里没有 poseLandmarks（画面里没人 / 帧被跳过）
  */
+const sr = require('./style-readiness.cjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), ms))]);
 
 (async () => {
   const SECONDS = parseInt(process.argv[2] || '45', 10);
-  const tabs = (await (await fetch('http://127.0.0.1:19222/json')).json())
-    .filter(x => x.type === 'page' && x.url.includes('8443'));
-  tabs.sort((a, b) => {
-    const ts = u => { const m = /[?&]v=(\d+)/.exec(u || ''); return m ? +m[1] : 0; };
-    return ts(b.url) - ts(a.url);
-  });
-  if (!tabs.length) { console.log('NO_TAB'); process.exit(2); }
-  const ws = new WebSocket(tabs[0].webSocketDebuggerUrl);
+  // 单活动 tab 纪律：只处理 8443 游戏 tab，关掉僵死多余 tab
+  const { tab } = await sr.closeExtraGameTabs({ preferRe: null });
+  if (!tab) { console.log('NO_TAB'); process.exit(2); }
+  const ws = new WebSocket(tab.webSocketDebuggerUrl);
   await wd(new Promise(r => (ws.onopen = r)));
   let id = 0; const pend = new Map();
   ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } };
@@ -42,12 +39,21 @@ const wd = (t, ms = 20000) => Promise.race([t, new Promise((_, j) => setTimeout(
   try { await send('Security.setIgnoreCertificateErrors', { ignore: true }); } catch (e) {}
   try { await send('Network.setCacheDisabled', { cacheDisabled: true }); } catch (e) {}
   try { await send('Network.clearBrowserCache'); } catch (e) {}
-  const origin = (tabs[0].url.match(/^https?:\/\/[^/]+/) || ['https://192.168.101.15:8443'])[0];
+  const origin = (tab.url.match(/^https?:\/\/[^/]+/) || ['https://192.168.101.15:8443'])[0];
   try { await send('Browser.setPermission', { permission: { name: 'camera' }, setting: 'granted', origin }); } catch (e) {}
 
   const url = origin + '/?v=health' + Date.now();
   console.log('NAV=' + url);
   await send('Page.navigate', { url });
+  const waitLoaded = async () => {
+    for (let i = 0; i < 30; i++) {
+      await sleep(200);
+      const ready = await ev('(function(){return document.readyState==="complete" && !!(window.MF&&MF.App&&MF.App.switchScreen);})()');
+      if (ready) break;
+    }
+  };
+  const styleState = await sr.assertStyleReady({ send, ev, waitReady: waitLoaded, label: 'probe-health' });
+  console.log('STYLE=' + JSON.stringify(styleState));
 
   // 等页面起来 + 挂计数器（只包我们自己的 _onResults 与外层 send，不改 MediaPipe 内部）
   let hooked = false;

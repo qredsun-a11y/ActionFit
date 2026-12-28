@@ -21,8 +21,11 @@
 
   const KEY_BGM = 'mf.audio.bgm';
   const KEY_SFX = 'mf.audio.sfx';
-  const BGM_VOL = 0.17;     // 留出余量，不压过 TTS 语音
-  const SFX_VOL = 0.30;
+  // 总线增益 × 单音峰值 = 实际输出：BGM 旋律 ≈ 0.092 (-20.7dBFS)，低于语音不盖口令；
+  // 奖励首音 ≈ 0.92 (-0.7dBFS)，严格大于语音提示（MF.Voice._volume=0.70），
+  // 4 音叠加经 SFX 总线压缩器限幅，不削波。
+  const BGM_VOL = 0.42;
+  const SFX_VOL = 1.00;
   const BPM = 108;
   const STEP_DUR = 60 / BPM / 2;   // 八分音符 ≈ 0.278s
   const LOOKAHEAD = 0.28;          // 提前排程窗口（秒）
@@ -117,7 +120,28 @@
           this._bgmGain.connect(this._ctx.destination);
           this._sfxGain = this._ctx.createGain();
           this._sfxGain.gain.value = 0;
-          this._sfxGain.connect(this._ctx.destination);
+          // 奖励音效提高音量后，串压缩器 + 软限幅兜底：首音明显压过语音，4 音叠加不削波
+          this._sfxComp = this._ctx.createDynamicsCompressor();
+          this._sfxComp.threshold.value = -1;
+          this._sfxComp.knee.value = 0;
+          this._sfxComp.ratio.value = 8;
+          this._sfxComp.attack.value = 0.003;
+          this._sfxComp.release.value = 0.12;
+          this._sfxGain.connect(this._sfxComp);
+          if (typeof this._ctx.createWaveShaper === 'function') {
+            const curve = new Float32Array(1024);
+            for (let i = 0; i < curve.length; i++) {
+              const x = (i / (curve.length - 1)) * 2 - 1;
+              curve[i] = x < 0.84 ? x : 0.84 + 0.09 * Math.tanh((x - 0.84) / 0.09);
+            }
+            this._sfxLimiter = this._ctx.createWaveShaper();
+            this._sfxLimiter.curve = curve;
+            this._sfxLimiter.oversample = '2x';
+            this._sfxComp.connect(this._sfxLimiter);
+            this._sfxLimiter.connect(this._ctx.destination);
+          } else {
+            this._sfxComp.connect(this._ctx.destination);
+          }
           this._applySfxGain();
         } catch (e) {
           this._ctx = null;
@@ -210,17 +234,17 @@
     _playBgmStep(step, t) {
       const ctx = this._ctx;
       const note = MELODY[step];
-      if (note != null) this._tone(midiToHz(note), t, 0.38, 0.13, 'triangle', 1800);
+      if (note != null) this._tone(midiToHz(note), t, 0.38, 0.22, 'triangle', 1800);
       if (step % 8 === 0) {
         const bass = BASS[(step / 8) | 0];
-        this._tone(midiToHz(bass), t, 1.35, 0.085, 'sine', 600);
+        this._tone(midiToHz(bass), t, 1.35, 0.14, 'sine', 600);
       }
       const pad = PADS[step];
       if (pad) {
-        pad.forEach(m => this._tone(midiToHz(m), t, 1.8, 0.022, 'sine', 900, 0.22));
+        pad.forEach(m => this._tone(midiToHz(m), t, 1.8, 0.035, 'sine', 900, 0.22));
       }
-      // 极轻的木鱼点，仅作节奏骨架
-      if (step % 4 === 0) this._tone(1180, t, 0.045, 0.012, 'sine', 2400, 0.002);
+      // 轻木鱼点，仅作节奏骨架
+      if (step % 4 === 0) this._tone(1180, t, 0.045, 0.02, 'sine', 2400, 0.002);
     },
 
     /** 单个包络音符（target 可选，默认走 BGM 总线） */
@@ -276,7 +300,7 @@
 
       notes.forEach((idx, i) => {
         const hz = midiToHz(72 + REWARD_SCALE[Math.min(idx, REWARD_SCALE.length - 1)]);
-        this._chime(hz, now + i * 0.055, 0.34 - i * 0.02, 0.20 / (1 + i * 0.25));
+        this._chime(hz, now + i * 0.055, 0.38 - i * 0.02, 1.50 / (1 + i * 0.55));
       });
       return true;
     },
@@ -290,7 +314,7 @@
         const env = ctx.createGain();
         osc.type = i === 0 ? 'triangle' : 'sine';
         osc.frequency.setValueAtTime(freq * mul, startAt);
-        const p = peak * (i === 0 ? 1 : 0.28);
+        const p = peak * (i === 0 ? 1 : 0.24);
         env.gain.setValueAtTime(0.0001, startAt);
         env.gain.linearRampToValueAtTime(p, startAt + 0.005);
         env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur * (i === 0 ? 1 : 0.6));
