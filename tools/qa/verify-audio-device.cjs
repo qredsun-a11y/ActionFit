@@ -161,6 +161,38 @@ const assert = (cond, msg, extra) => {
   assert(matrix.ok === 48 && (!matrix.fails || matrix.fails.length === 0),
     '4 种动作 × combo 1..12 共 48 次奖励音全部无异常', matrix);
 
+  console.log('\n=== 3c. 真机输出电平（奖励音 > 语音提示） ===');
+  const level = await evJson(`(async function(){
+    var a = MF.Audio, ctx = a._ctx;
+    if (!ctx || ctx.state !== 'running') return JSON.stringify({ err: 'ctx not running' });
+    function tap(node, fn) {
+      return new Promise(function (resolve) {
+        var an = ctx.createAnalyser(); an.fftSize = 2048;
+        var buf = new Float32Array(an.fftSize), dst = ctx.destination;
+        node.disconnect(); node.connect(an); an.connect(dst);
+        var t0 = performance.now(), peak = 0;
+        fn();
+        var iv = setInterval(function () {
+          an.getFloatTimeDomainData(buf);
+          for (var k = 0; k < buf.length; k++) { var v = Math.abs(buf[k]); if (v > peak) peak = v; }
+          if (performance.now() - t0 > 650) {
+            clearInterval(iv); node.disconnect(); node.connect(dst); an.disconnect();
+            resolve(+peak.toFixed(4));
+          }
+        }, 8);
+      });
+    }
+    var rewardPeak = await tap(a._sfxLimiter || a._sfxGain, function () { a.playReward(1, 'squat'); });
+    var bgmPeak = await tap(a._bgmGain, function () { a.startBgm(); });
+    return JSON.stringify({ rewardPeak: rewardPeak, bgmPeak: bgmPeak,
+      voiceVolume: MF.Voice._volume, threshold: +(MF.Voice._volume * 1.25).toFixed(4),
+      sampleRate: ctx.sampleRate });
+  })()`);
+  assert(level.rewardPeak != null && level.rewardPeak >= level.threshold,
+    '真机奖励音效峰值 ≥ 语音音量×1.25（严格大于语音提示）', level);
+  assert(level.bgmPeak != null && level.bgmPeak < level.voiceVolume,
+    '真机 BGM 峰值低于语音音量（不盖口令）', level);
+
   console.log('\n=== 4. game.js 生命周期接线 ===');
   const life = await evJson(`(function(){
     var g = MF.App.game, a = MF.Audio;

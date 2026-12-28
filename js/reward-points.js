@@ -3,8 +3,8 @@
  * -----------------------------------------------------------
  * 本分支相对 master 的玩法改造（2026-12-25）：
  *   1. 完全移除 3D 模型 / 仿射映射 / 模型站位锁定依赖，点位与判定均锚定真人 33 骨架点；
- *   2. 奖励区域每帧跟随真人实时移动（肩点 / 躯干中心 / 稳定地面基准），
- *      所有偏移与半径以当前站立躯干高 torsoH 为单位，跨体型自适应；
+ *   2. 奖励区域基准在每段首帧稳定骨架锁定一次（方案 A），段内锚点/躯干高/半径冻结，
+ *      只按双脚中点的平滑位移整体平移；所有偏移与半径以锁定帧躯干高 torsoH 为单位；
  *   3. 沿用既有 8 动作 → 7 组点位 + 椭圆归一距 + cooldown/window 判定，
  *      新增「动作到位连续保持 200ms」防抖；
  *   4. 命中后奖励区域以暖金光点「天女散花」形式消散（区域 1s 淡出 + 粒子重力飘落），
@@ -30,7 +30,8 @@
   };
 
   // ── 玩法时序常量 ───────────────────────────────────────────────
-  const HOLD_SEC = 0.20;          // 动作到位需连续保持 200ms
+  const HOLD_SEC = 0.20;          // 动作到位需连续保持 200ms（走/跳/蹲等稳妥动作）
+  const QUICK_HOLD_SEC = 0.12;    // 快跑与三式上举：高位/短促动作放宽到 120ms，站立不会误触
   const FADE_SEC = 1.00;          // 天女散花：区域淡出 + 光点飘落持续 1s
   const REAPPEAR_SEC = 0.50;      // 消失后间隔 0.5s 再次出现
   const PETAL_GRAVITY = 520;      // 光点重力加速度 (px/s²)
@@ -58,43 +59,68 @@
    * 离线标定（tools/qa/verify-petal-reward.cjs），站立 0 误触、8 动作均可触发。
    */
   const POINTS = [
-    // 单臂上举：锚对应肩点，目标在肩外上方（站立时手腕在肩下 ~0.7th）
-    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'shoulderL', joint: J.LW, dx: -0.42, dy: -0.85, rx: 0.42, ry: 0.45, label: '左上点', side: 'L' },
-    { id: 'rightUpper', group: 'rightUpper', anchor: 'shoulderR', joint: J.RW, dx:  0.30, dy: -0.88, rx: 0.42, ry: 0.45, label: '右上点', side: 'R' },
+    // 单臂上举：锚对应肩点，按【肘】判定整条手臂举过头顶（与双臂上举同口径）；
+    // 只判手腕会让「手臂没举起来、仅甩腕」误触发，改肘后站立归一距仍 >2.2，零误触
+    { id: 'leftUpper',  group: 'leftUpper',  anchor: 'shoulderL', joint: J.LE, dx: -0.35, dy: -0.45, rx: 0.44, ry: 0.44, label: '左上点', side: 'L' },
+    { id: 'rightUpper', group: 'rightUpper', anchor: 'shoulderR', joint: J.RE, dx:  0.35, dy: -0.45, rx: 0.44, ry: 0.44, label: '右上点', side: 'R' },
 
-    // 双手举：锚对应肩点，按双肘判定上举到位（肘举过肩上方，避免只抬手腕误触）
-    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'shoulderL', joint: J.LE, dx: -0.22, dy: -0.42, rx: 0.36, ry: 0.36, label: '双左肘点' },
-    { id: 'bothRightUp', group: 'bothUpper', anchor: 'shoulderR', joint: J.RE, dx:  0.22, dy: -0.40, rx: 0.36, ry: 0.36, label: '双右肘点' },
+    // 双手举：锚对应肩点，按双肘判定上举到位（肘举过肩上方，避免只抬手腕误触）；
+    // 真机肘位高于/散于历史标定点（归一距中位 1.525），半径 0.36→0.44、dy 上移 0.06th、
+    // 双肘同步窗 0.50→0.70s，站立肘仍在圈外（零误触，8 组 fixture 已回放验证）
+    { id: 'bothLeftUp',  group: 'bothUpper', anchor: 'shoulderL', joint: J.LE, dx: -0.22, dy: -0.48, rx: 0.44, ry: 0.44, label: '双左肘点' },
+    { id: 'bothRightUp', group: 'bothUpper', anchor: 'shoulderR', joint: J.RE, dx:  0.22, dy: -0.46, rx: 0.44, ry: 0.44, label: '双右肘点' },
 
-    // 展臂平举：腕向体侧外伸到 ±1.48th（站立仅 ±0.78th，不误触）
-    { id: 'leftSide',  group: 'sidePair', anchor: 'torso', joint: J.LW, dx: -1.48, dy: -0.22, rx: 0.42, ry: 0.42, label: '左侧点' },
-    { id: 'rightSide', group: 'sidePair', anchor: 'torso', joint: J.RW, dx:  1.48, dy: -0.18, rx: 0.42, ry: 0.42, label: '右侧点' },
+    // 展臂平举：腕向体侧外伸到 ±1.48th（站立仅 ±0.78th，不误触）；
+    // dy 对齐肩线（肩相对 torsoBase=-0.507th），避免旧值 -0.20 让圈相对站立姿势明显偏下
+    { id: 'leftSide',  group: 'sidePair', anchor: 'torso', joint: J.LW, dx: -1.48, dy: -0.40, rx: 0.46, ry: 0.46, label: '左侧点' },
+    { id: 'rightSide', group: 'sidePair', anchor: 'torso', joint: J.RW, dx:  1.48, dy: -0.38, rx: 0.46, ry: 0.46, label: '右侧点' },
 
-    // 抬脚：x 锚对应踝（每帧实时跟随脚的水平移动），y = 当前站立脚高 - 抬升量 footLift；
-    // 命中判定按「相对站立脚高的抬升量」minLift~maxLift，不依赖绝对脚高基线，站立零误触、抬脚稳定命中
-    { id: 'leftFoot',  group: 'foot', anchor: 'footL', joint: J.LA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '左脚点', footLift: 0.52, minLift: 0.12, maxLift: 0.95 },
-    { id: 'rightFoot', group: 'foot', anchor: 'footR', joint: J.RA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '右脚点', footLift: 0.52, minLift: 0.12, maxLift: 0.95 },
+    // 抬脚：x 锚对应踝（每帧实时跟随脚的水平移动），y = 当前站立脚高 - 抬升量；
+    // 命中判定按「相对实时双脚较低者的抬升量」，与段内锁定/躯干起伏完全解耦，站立零误触；
+    // 走/跑各自的抬升区间、圈高与节奏参数见 FOOT_TUNING
+    { id: 'leftFoot',  group: 'foot', anchor: 'footL', joint: J.LA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '左脚点', footLift: 0.52 },
+    { id: 'rightFoot', group: 'foot', anchor: 'footR', joint: J.RA, dx: 0, dy: 1.58, rx: 0.28, ry: 0.40, label: '右脚点', footLift: 0.52 },
 
-    // 下蹲：锚地面，髋下沉到地面上方 0.40th（站立髋在 1.45th，需深蹲到位）
-    { id: 'lowCenter', group: 'low', anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.40, rx: 0.30, ry: 0.30, label: '低点' },
+    // 下蹲：锚地面，髋下沉到地面上方 0.52th ±0.38th（命中髋高 [0.14, 0.90]th）；
+    // 真机含胸深蹲最低约 0.89th，旧值 -0.40±0.30（上限 0.70th）会漏判；站立髋高 1.42th 仍远离
+    { id: 'lowCenter', group: 'low', anchor: 'ground', joint: 'hipMid', dx: 0, dy: -0.52, rx: 0.32, ry: 0.38, label: '低点' },
 
-    // 跳跃：锚地面，目标为「站立鼻尖高度再向上 0.30th」，跳起鼻尖上升即命中
-    { id: 'highCenter', group: 'high', anchor: 'ground', joint: J.NOSE, dx: 0, dy: -3.12, rx: 0.45, ry: 0.22, label: '高点', headLift: 0.30 },
+    // 跳跃：锚【实时站立鼻尖】_ref.noseStandY 向上 (headLift + ry)th，
+    // 圈下沿恒在站立鼻尖上方 headLift*th，站立微起伏/校准低头都不会误触，必须真跳；
+    // 视觉与判定同源（同一 clamp 后 pos）；另要求双脚离地 ≥0.10*footTh，
+    // 杜绝抬头/伸颈/踮脚把鼻尖抬高却未起跳的误触
+    { id: 'highCenter', group: 'high', anchor: 'ground', joint: J.NOSE, dx: 0, dy: -3.12, rx: 0.45, ry: 0.12, label: '高点', headLift: 0.30 },
   ];
 
   const GROUPS = {
     leftUpper:  { actions: [A.LEFTRASE],   required: ['leftUpper'],  cooldown: 0.35 },
     rightUpper: { actions: [A.RIGHTRASE],  required: ['rightUpper'], cooldown: 0.35 },
-    sidePair:   { actions: [A.ARMSTRETCH], required: ['leftSide','rightSide'], cooldown: 0.50, window: 0.20 },
-    bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.50 },
+    sidePair:   { actions: [A.ARMSTRETCH], required: ['leftSide','rightSide'], cooldown: 0.50, window: 0.50 },
+    bothUpper:  { actions: [A.BOTHRAISE],  required: ['bothLeftUp','bothRightUp'], cooldown: 0.50, window: 0.70 },
     foot:       { actions: [A.WALK, A.RUN], required: ['leftFoot','rightFoot'], cooldown: 0.90, window: 1.8 },
     low:        { actions: [A.SQUAT],      required: ['lowCenter'],  cooldown: 0.80 },
     high:       { actions: [A.JUMP],       required: ['highCenter'], cooldown: 0.70 },
   };
 
+  /** 走 / 跑奖励分档（真机 fixture 标定：左右脚交替间隔 走中位 0.91s / 跑中位 0.23s）
+   *  · 幅度不能作分界：走也有大量高抬腿帧，maxLift 过高/过低都会截断有效抬脚，故两档上限同为 0.95；
+   *  · 真正区分是「交替节奏窗口」：走 1.8s 容纳平稳交替，跑 0.8s 必须快速交替；
+   *  · minLift~maxLift 与视觉圈 [footLift-ry, footLift+ry] 严格一致，看到的圈 = 判定的圈。
+   */
+  const FOOT_TUNING = {
+    [A.WALK]: { minLift: 0.18, maxLift: 0.95, footLift: 0.565, ry: 0.385, window: 1.8, cooldown: 0.90, fade: 1.00, reappear: 0.50 },
+    [A.RUN]:  { minLift: 0.22, maxLift: 0.95, footLift: 0.585, ry: 0.365, window: 0.8, cooldown: 0.50, fade: 0.60, reappear: 0.25 },
+  };
+  function footTuning(action) {
+    return FOOT_TUNING[action] || FOOT_TUNING[A.WALK];
+  }
+
+  // 这些动作关节停留时间短（跑的抬脚、跳跃顶点、上举的高位碰圈、双臂平举双腕同步），到位保持放宽到 120ms
+  const QUICK_HOLD_ACTIONS = [A.RUN, A.JUMP, A.ARMSTRETCH, A.LEFTRASE, A.RIGHTRASE, A.BOTHRAISE];
+
   const MISS_HINT = {
-    [A.LEFTRASE]:   '把左手举到发光的区域',
-    [A.RIGHTRASE]:  '右手碰到右上方的区域',
+    [A.LEFTRASE]:   '把左臂举过头顶，让手肘碰到发光区域',
+    [A.RIGHTRASE]:  '把右臂举过头顶，让手肘碰到发光区域',
     [A.ARMSTRETCH]: '两只手同时碰到两边的区域',
     [A.BOTHRAISE]:  '两只手同时举到上方的区域',
     [A.WALK]:       '脚抬高一点，踩到发光的区域',
@@ -132,6 +158,15 @@
 
     // 每帧跟随的真人骨架基准（全部归一化屏幕坐标）
     _ref: null,               // { torsoH, torsoBase, shoulderMid, hipMid, shoulderL, shoulderR, ankleMid, groundX, groundY, headStandH }
+    // 校准站立基准：lockLayout() 时保存的站立态快照，作为所有段内锁定的唯一基准来源，
+    // 保证换段瞬间即使处于下蹲/跳跃/抬臂姿态，也不会用当下姿态污染奖励区几何。
+    _standRef: null,
+    // 段内锁定基准（方案 A）：段开始/稳定站立帧标定一次，段内冻结锚点与躯干高，
+    // 只跟随真人整体位移；避免抬臂/肩点抖动和 torsoH 波动带着奖励圈漂移。
+    _phaseLock: null,
+    _phaseLockPending: false,
+    _shiftX: 0,
+    _shiftY: 0,
     _zoneLayout: null,        // 出框保护用的校准站位 { ankleMid }
     _zoneInside: true,
     _zoneDir: null,
@@ -167,6 +202,11 @@
       this._lastLm = null;
       this._ref = null;
       this._refLm = null;
+      this._standRef = null;
+      this._phaseLock = null;
+      this._phaseLockPending = false;
+      this._shiftX = 0;
+      this._shiftY = 0;
       this._zoneLayout = null;
       this._zoneInside = true;
       this._zoneDir = null;
@@ -175,8 +215,9 @@
     },
 
     /**
-     * 校准站位：仅锁定出框保护椭圆的中心（真人双踝中点），
-     * 奖励区域不锁定，始终每帧跟随实时骨架。
+     * 校准站位：锁定出框保护椭圆的中心（真人双踝中点），
+     * 并保存「校准站立基准」_standRef，供每段 beginPhase() 直接初始化段内锁定。
+     * 这样换段瞬间无论玩家处于下蹲/跳跃/抬臂何种姿态，奖励区都不会按当下姿态计算。
      */
     lockLayout(lm) {
       const ankle = this._joint('ankleMid', lm);
@@ -184,7 +225,13 @@
       this._zoneLayout = { ankleMid: { x: ankle.x, y: ankle.y } };
       this._zoneInside = true;
       this._zoneDir = null;
-      this._updateRefs(lm, true);
+      this.setBodyScale();   // 取校准站立基线（detector.baseline.torsoHeight）
+      this._phaseLock = null;
+      this._phaseLockPending = false;
+      this._shiftX = 0;
+      this._shiftY = 0;
+      const fresh = this._updateRefs(lm, true);
+      this._standRef = this._snapshotRef(fresh || this._ref);
       return true;
     },
 
@@ -210,14 +257,16 @@
       if (!lm || !lm.length) return null;
       // 同一帧骨架只平滑一次（_pointPos/_inside 每帧会调用多次）
       if (!force && lm === this._refLm && this._ref) return this._ref;
+      const ankleMid = this._joint('ankleMid', lm);
+      if (!ankleMid) return null;
+      // 段内锁定模式：锚点与躯干高冻结，只跟随整体平移，杜绝局部动作抖动带跑奖励圈
+      if (!force && this._phaseLock) return this._lockedRef(lm, ankleMid);
       const sh = this._joint('shoulderMid', lm);
       const hip = this._joint('hipMid', lm);
       const la = this._joint(J.LA, lm), ra = this._joint(J.RA, lm);
       const nose = this._joint(J.NOSE, lm);
       const sl = this._joint(J.LS, lm), sr = this._joint(J.RS, lm);
       if (!sh || !hip || !sl || !sr) return null;
-      const ankleMid = (la && ra) ? { x: (la.x + ra.x) / 2, y: (la.y + ra.y) / 2 } : (la || ra || null);
-      if (!ankleMid) return null;
       const torsoBase = { x: (sh.x + hip.x) / 2, y: (sh.y + hip.y) / 2 };
       const rawTh = hip.y - sh.y;
       const baseline = this._bodyH || (this._ref && this._ref.torsoH) || REF_TORSO_H;
@@ -235,7 +284,9 @@
       // 躯干与肩点做轻量 EMA 平滑：消除单帧检测抖动，保证 200ms 保持判定稳定，
       // 同时每帧持续跟随真人整体移动（无校准锁定）。
       const SMOOTH = 0.45;
-      const torsoH = sm(boundedTh, old && old.torsoH, 0.35);
+      // force（校准站立基准 / 稳定站立帧标定）恒用校准站立躯干高，
+      // 绝不取当下蹲/跳姿态被压缩的 hip.y - sh.y
+      const torsoH = force ? clamp(baseline, TH_MIN, TH_MAX) : sm(boundedTh, old && old.torsoH, 0.35);
       const torsoBaseS = sm(torsoBase, old && old.torsoBase, SMOOTH);
       const shoulderLS = sm(sl, old && old.shoulderL, SMOOTH);
       const shoulderRS = sm(sr, old && old.shoulderR, SMOOTH);
@@ -243,8 +294,9 @@
       const hipMidS = sm(hip, old && old.hipMid, SMOOTH);
       // 稳定站立判据：踝贴地（接近既有地面 y）且髋处于正常站立高度，未明显下蹲
       const groundY0 = (force || !old) ? ankleMid.y : old.groundY;
-      const nearGround = Math.abs(ankleMid.y - groundY0) < 0.18 * torsoH;
-      const notSquatting = (hip.y - sh.y) > 0.88 * torsoH;
+      // 站立判据一律以校准站立基线为尺子，避免下蹲压小 torsoH 后把蹲姿误判成站立
+      const nearGround = Math.abs(ankleMid.y - groundY0) < 0.18 * baseline;
+      const notSquatting = (hip.y - sh.y) > 0.88 * baseline;
       const stableStand = nearGround && notSquatting;
       const groundY = (force || !old)
         ? ankleMid.y
@@ -254,14 +306,16 @@
       const headStandH = (force || !old)
         ? headH
         : (stableStand && nose ? lerp(old.headStandH, headH, 0.02) : old.headStandH || 2.9);
-      // 真人站立脚高基线：取当前双脚中较低者（y 更大 = 更接近地面）作为站立参考，
-      // 每帧跟随真人实时更新；「抬升量」= 站立脚高 - 该脚踝高，两脚高度差天然免疫
-      // 躯干抖动、取景缩放与基线漂移（站立脚恒为 0，绝不会误触；抬起的脚即高度差）。
-      // 脚部用阶段内固定的站立基线躯干高（不随实时 torsoH 抖动），
-      // 使「踝相对躯干的高度比」在站立帧保持稳定（真机 fixture 实测 1.98~2.08）。
+      // 站立鼻尖 y：跳跃圈以此为准向下倒推（圈下沿恒在站立鼻尖上方 headLift*th），
+      // 稳定站立时低速跟随，消除「校准低头 / 游戏抬头」造成的站立误触
+      const noseStandY = (force || !old)
+        ? (nose ? nose.y : groundY0 - headStandH * baseline)
+        : (stableStand && nose ? lerp(old.noseStandY != null ? old.noseStandY : nose.y, nose.y, 0.04)
+          : (old.noseStandY != null ? old.noseStandY : (nose ? nose.y : groundY - headStandH * torsoH)));
+      // 脚部用阶段内固定的站立基线躯干高（不随实时 torsoH 抖动）；
+      // 抬升量在 _inside/_pointPos 中按「实时双脚较低者 - 该脚踝」计算，
+      // 与段内锁定/躯干起伏完全解耦，站立脚恒为 0。
       const footTh = clamp(this._bodyH || baseline, TH_MIN, TH_MAX);
-      const dL = (la.y - torsoBase.y) / footTh, dR = (ra.y - torsoBase.y) / footTh;
-      const standFootDy = clamp(Math.max(dL, dR), 1.7, 2.4);
 
       this._ref = {
         torsoH,
@@ -277,10 +331,68 @@
         groundX,
         groundY,
         headStandH,
+        noseStandY,
         footTh,
-        standFootDy,
       };
       this._scale = clamp(torsoH / REF_TORSO_H, SCALE_MIN, SCALE_MAX);
+      this._refLm = lm;
+      // 仅稳定站立帧才标定段内锁定基准；下蹲/跳跃/抬臂姿态一律不标定，
+      // 避免把蹲姿的地面、肩点和压缩躯干高写进整段奖励区
+      if (this._phaseLockPending && !force && stableStand) {
+        const fresh = this._updateRefs(lm, true);
+        this._phaseLock = this._snapshotRef(fresh || this._ref);
+        this._phaseLockPending = false;
+        this._shiftX = 0;
+        this._shiftY = 0;
+      }
+      return this._ref;
+    },
+
+    /** 提取可平移的骨架基准快照（点坐标做浅拷贝，避免后续被实时帧污染） */
+    _snapshotRef(ref) {
+      const s = Object.assign({}, ref);
+      const pts = ['torsoBase','torsoRaw','shoulderMid','shoulderL','shoulderR','hipMid','ankleMid','ankleL','ankleR','groundX'];
+      pts.forEach(k => { if (s[k] && typeof s[k] === 'object') s[k] = { x: s[k].x, y: s[k].y }; });
+      return s;
+    },
+
+    /** 段内锁定基准 + 整体位移：只跟双脚中点的平滑位移，不跟肩/躯干高变化 */
+    _lockedRef(lm, ankleMid) {
+      const lock = this._phaseLock;
+      const tx = ankleMid.x - lock.ankleMid.x;
+      const ty = ankleMid.y - lock.ankleMid.y;
+      // 站立判据用校准站立基线，而非段内锁定的 torsoH，防止下蹲时被误判为站立
+      const standTh = this._bodyH || lock.torsoH;
+      const nearGround = Math.abs(ty - this._shiftY) < 0.18 * standTh;
+      const hip = this._joint('hipMid', lm), sh = this._joint('shoulderMid', lm);
+      // 真机含胸下蹲时肩髋纵向距仅降到 ~0.89 standTh，单靠 torso 比例会误判为站立；
+      // 叠加「髋到地面高度比」判据（下蹲 ~0.32、站立 ~1.0），确保下蹲期间冻结跟随
+      const standHg = (lock.hipMid && lock.ankleMid) ? (lock.ankleMid.y - lock.hipMid.y) : 0;
+      const curHg = (hip && ankleMid) ? (ankleMid.y - hip.y) : 0;
+      const heightRatio = standHg > 0 ? curHg / standHg : 1;
+      const notSquatting = (hip && sh)
+        ? ((hip.y - sh.y) > 0.88 * standTh && heightRatio > 0.86)
+        : true;
+      // 水平与垂直位移都只在稳定站立时跟随，下蹲/跳跃时冻结：
+      // 下蹲时双脚常前后挪动，若水平继续跟随会把「手臂伸展」等锚定躯干的圈整体带偏
+      if (nearGround && notSquatting) {
+        this._shiftX = lerp(this._shiftX, tx, 0.45);
+        this._shiftY = lerp(this._shiftY, ty, 0.04);
+      }
+      // 死区：微小抖动不平移圈
+      const dx = Math.abs(this._shiftX) < 0.008 ? 0 : this._shiftX;
+      const dy = Math.abs(this._shiftY) < 0.008 ? 0 : this._shiftY;
+      const s = this._snapshotRef(lock);
+      const pts = ['torsoBase','torsoRaw','shoulderMid','shoulderL','shoulderR','hipMid','ankleMid','ankleL','ankleR','groundX'];
+      pts.forEach(k => { if (s[k] && typeof s[k] === 'object') { s[k].x += dx; s[k].y += dy; } });
+      s.groundY = lock.groundY + dy;
+      // 稳定站立时跟随真实鼻尖，下蹲/跳跃时冻结：保证跳跃圈始终相对站立鼻尖定位
+      const nose = this._joint(J.NOSE, lm);
+      const baseNoseY = lock.noseStandY != null ? lock.noseStandY : (nose ? nose.y : s.groundY - 2.9 * lock.torsoH);
+      s.noseStandY = (nearGround && notSquatting && nose)
+        ? lerp(baseNoseY, nose.y, 0.04) + dy : baseNoseY + dy;
+      this._ref = s;
+      this._scale = clamp(lock.torsoH / REF_TORSO_H, SCALE_MIN, SCALE_MAX);
       this._refLm = lm;
       return this._ref;
     },
@@ -321,41 +433,63 @@
       const ref = this._updateRefs(lm);
       if (!ref) return null;
       const base = this._anchorOf(p, ref);
-      const th = p.footLift != null ? ref.footTh : ref.torsoH;
+      const isFoot = p.footLift != null;
+      const tune = isFoot ? footTuning(this._activeAction) : null;
+      const th = isFoot ? ref.footTh : ref.torsoH;
       let dy = p.dy;
       if (p.headLift != null) {
-        // 高点：站立鼻尖高度 + headLift（跳起后鼻尖上升进入区域）
-        dy = -(ref.headStandH + p.headLift);
-      } else if (p.footLift != null) {
-        // 脚点：站立脚高基线 - footLift（抬脚达到抬升量即进入区域）
-        dy = ref.standFootDy - p.footLift;
+        // 高点：圈下沿恒在「站立鼻尖 - headLift*th」，即必须真跳抬升 headLift*th 才进圈；
+        // 以实时跟随的 noseStandY 为基准，校准低头/游戏抬头不会让站立鼻尖误触
+        dy = (ref.noseStandY - base.y) / th - (p.headLift + p.ry);
+      } else if (isFoot) {
+        // 脚点：用实时站立脚高（当前双脚较低者）推导，与判定同源；
+        // 视觉圈 [footLift-ry, footLift+ry] 严格等于抬升判定区间 [minLift, maxLift]
+        const la = this._joint(J.LA, lm), ra = this._joint(J.RA, lm);
+        const standY = (la && ra) ? Math.max(la.y, ra.y) : ref.groundY;
+        dy = (standY - base.y) / th - tune.footLift;
       }
       const rawX = base.x + p.dx * th;
       const rawY = base.y + dy * th;
       // 竖屏宽高比补偿：rx/ry 同乘归一化躯干高，绘制时分别乘 w/h，
       // 导致横向半径被压扁成竖长椭圆；按画布高/宽比放大 rx（上限 1.45 防相邻圈重叠）
       const rxAspect = clamp(this._aspect || 1, 1, 1.45);
+      const ryPx = (isFoot ? tune.ry : p.ry) * th;
+      // 跳跃高点圈贴屏幕顶部：仅留极小上沿边距，避免夹取把圈压低到站立鼻尖附近
+      const yMin = p.headLift != null ? 0.004 + ryPx * 0.35 : 0.02;
+      const yMax = p.headLift != null ? 0.98 - ryPx : 0.98;
       return {
         x: clamp(rawX, 0.02, 0.98),
-        y: clamp(rawY, 0.02, 0.98),
+        y: clamp(rawY, yMin, yMax),
         s: th,
         rx: p.rx * th * rxAspect,
-        ry: p.ry * th,
+        ry: ryPx,
       };
     },
 
-    /** 关节是否进入椭圆（归一距 ≤ 1）；脚点按相对站立脚高的抬升量判定 */
+    /** 关节是否进入椭圆（归一距 ≤ 1）；脚点按实时双脚高度差判定 */
     _inside(p, lm) {
       const ref = this._updateRefs(lm);
       if (!ref) return false;
       const joint = this._joint(p.joint, lm);
       if (!joint) return false;
       if (p.footLift != null) {
-        // 抬升量 = 当前站立脚高 - 该脚踝高（站立脚恒为 0，抬脚 = 双脚高度差）
-        const dJoint = (joint.y - ref.torsoRaw.y) / ref.footTh;
-        const lift = ref.standFootDy - dJoint;
-        return lift >= (p.minLift != null ? p.minLift : 0.16)
-          && lift <= (p.maxLift != null ? p.maxLift : 0.72);
+        const la = this._joint(J.LA, lm), ra = this._joint(J.RA, lm);
+        if (!la || !ra) return false;
+        // 抬升量 = 当前双脚较低者 - 该脚踝（躯干项自动抵消）；
+        // 与段内锁定基准完全解耦，站立脚恒为 0，身体起伏/取景缩放不会误触
+        const lift = (Math.max(la.y, ra.y) - joint.y) / ref.footTh;
+        const tune = footTuning(this._activeAction);
+        return lift >= tune.minLift && lift <= tune.maxLift;
+      }
+      // 跳跃：鼻尖相对站立基准抬升 headLift*th，且双脚必须真正离地 ≥0.12*footTh；
+      // 仅抬头/伸颈/踮脚把鼻子抬高而脚未离地时一律不得分
+      if (p.headLift != null) {
+        const lift = (ref.noseStandY - joint.y) / ref.torsoH;
+        if (lift < p.headLift) return false;
+        const la = this._joint(J.LA, lm), ra = this._joint(J.RA, lm);
+        if (!la || !ra) return false;
+        const footLift = (ref.groundY - Math.max(la.y, ra.y)) / ref.footTh;
+        if (footLift < 0.12) return false;
       }
       const pos = this._pointPos(p, lm);
       if (!pos) return false;
@@ -392,6 +526,13 @@
     // ── 阶段控制 ────────────────────────────────────────────────
     beginPhase(action, durationSec, torsoH) {
       this.setBodyScale(torsoH);
+      // 段内锁定基准：直接沿用校准站立基准 _standRef，段内冻结锚点/躯干高/半径。
+      // 若尚无 _standRef（未走 lockLayout），则退化为「首个稳定站立帧」标定。
+      this._phaseLock = this._standRef ? this._snapshotRef(this._standRef) : null;
+      this._phaseLockPending = !this._phaseLock;
+      this._refLm = null;   // 清同帧短路缓存，保证首帧重算并标定
+      this._shiftX = 0;
+      this._shiftY = 0;
       this._activeAction = action || null;
       this._activeGroup = null;
       Object.keys(GROUPS).forEach(k => {
@@ -401,8 +542,9 @@
       this._lastRewardAt = this._now || 0;
       this._lastMissAt = 0;
       const cd = this._activeGroup ? this._cooldownFor(this._activeGroup, this._activeAction) : 1;
-      // 每次命中都要经历 1s 散花 + 0.5s 间隔，期望次数按完整周期估算
-      const cycleSec = FADE_SEC + REAPPEAR_SEC + cd;
+      // 每次命中都要经历散花淡出 + 间隔，期望次数按完整周期估算
+      const t = this._cycleTiming(this._activeAction);
+      const cycleSec = t.fade + t.reappear + cd;
       this._phaseExpected = durationSec ? Math.max(1, Math.floor(durationSec / cycleSec)) : 0;
       this._resetGroupState();
       this._cycle = this._activeGroup
@@ -437,14 +579,28 @@
         Object.keys(GROUPS).forEach(k => {
           if (GROUPS[k].actions.indexOf(seg.action) >= 0) group = k;
         });
-        const cd = group ? GROUPS[group].cooldown : 1;
-        return sum + Math.max(1, Math.floor((seg.duration || 1) / (FADE_SEC + REAPPEAR_SEC + cd)));
+        const cd = group ? this._cooldownFor(group, seg.action) : 1;
+        const t = this._cycleTiming(seg.action);
+        return sum + Math.max(1, Math.floor((seg.duration || 1) / (t.fade + t.reappear + cd)));
       }, 0);
     },
 
+    _cycleTiming(action) {
+      if (action === A.WALK || action === A.RUN) {
+        const t = footTuning(action);
+        return { fade: t.fade, reappear: t.reappear };
+      }
+      return { fade: FADE_SEC, reappear: REAPPEAR_SEC };
+    },
+
     _cooldownFor(groupKey, action) {
-      if (groupKey === 'foot' && action === A.RUN) return 0.45;
+      if (groupKey === 'foot') return footTuning(action).cooldown;
       return GROUPS[groupKey].cooldown;
+    },
+
+    _windowFor(groupKey, action) {
+      if (groupKey === 'foot') return footTuning(action).window;
+      return GROUPS[groupKey].window || 0.25;
     },
 
     _emit(info) {
@@ -479,7 +635,7 @@
           vy: Math.sin(ang) * spd * 0.55 - (65 + Math.random() * 130),
           r: 1.4 + Math.random() * 2.8,
           born: now,
-          life: FADE_SEC,
+          life: this._cycleTiming(this._activeAction).fade,
           tone: i % 3,   // 0 香槟金 / 1 暖金 / 2 亮金白
         });
       }
@@ -489,24 +645,35 @@
     update(lm, action, dt) {
       this._now = this._timeSec();
       if (lm && lm.length) this._lastLm = lm;
+      // 玩家整体移出出框保护椭圆后，回到框内以校准站立基准重新锁定；
+      // 绝不能因为当下处于下蹲姿态就等「稳定站立帧」再标定，否则下蹲→上举换段
+      // 会按下蹲姿势绘制奖励圈（锚点/躯干高/半径全被蹲姿污染）。
+      if (lm && lm.length && this._phaseLock && !this.inZone(lm)) {
+        this._phaseLock = this._standRef ? this._snapshotRef(this._standRef) : null;
+        this._phaseLockPending = !this._phaseLock;
+        this._shiftX = 0;
+        this._shiftY = 0;
+      }
       this._updateRefs(lm);
       // 清理飘落完毕的光点
-      this._petals = this._petals.filter(pt => this._now - pt.born < FADE_SEC);
+      this._petals = this._petals.filter(pt => this._now - pt.born < pt.life);
       if (!lm || !lm.length || !this._activeGroup) return;
       if (action && action !== this._activeAction) this._activeAction = action;
 
       const group = GROUPS[this._activeGroup];
       const required = group.required;
 
-      // ── 散花状态机：shown → fading(1s) → hidden(0.5s) → shown ──
+      // ── 散花状态机：shown → fading → hidden → shown（跑段周期更短）──
       if (!this._cycle || this._cycle.group !== this._activeGroup) {
         this._cycle = { group: this._activeGroup, phase: 'shown', start: this._now };
       }
       const cyc = this._cycle;
-      if (cyc.phase === 'fading' && this._now - cyc.start >= FADE_SEC) {
+      const fade = this._cycleTiming(this._activeAction).fade;
+      const reappear = this._cycleTiming(this._activeAction).reappear;
+      if (cyc.phase === 'fading' && this._now - cyc.start >= fade) {
         cyc.phase = 'hidden';
         cyc.start = this._now;
-      } else if (cyc.phase === 'hidden' && this._now - cyc.start >= REAPPEAR_SEC) {
+      } else if (cyc.phase === 'hidden' && this._now - cyc.start >= reappear) {
         cyc.phase = 'shown';
         cyc.start = this._now;
         this._resetGroupState();
@@ -514,7 +681,7 @@
       }
       if (cyc.phase !== 'shown') return;
 
-      // ── 沿用现有动作到位判定 + 200ms 连续保持 ──────────────────
+      // ── 沿用现有动作到位判定 + 连续保持 ──────────────────
       const pending = [];
       POINTS.forEach(p => {
         const s = this._state[p.id];
@@ -523,7 +690,11 @@
 
         if (inside) {
           if (s.holdSince == null) s.holdSince = this._now;
-          s.held = (this._now - s.holdSince) >= HOLD_SEC;
+          // 跳跃腾空窗口常仅 1~2 帧，已用「鼻尖抬升 + 双脚离地」双条件防误触，单帧到位即命中；
+          // 快跑抬脚、三式上举与双臂平举双腕同步停留更短，放宽到 120ms；其余 200ms
+          const holdSec = this._activeAction === A.JUMP ? 0
+            : (QUICK_HOLD_ACTIONS.indexOf(this._activeAction) >= 0 ? QUICK_HOLD_SEC : HOLD_SEC);
+          s.held = (this._now - s.holdSince) >= holdSec;
         } else {
           s.holdSince = null;
           s.held = false;
@@ -550,7 +721,7 @@
           emitted = true;
         } else {
           const times = required.map(id => this._state[id].lastHitAt);
-          const window = group.window || 0.25;
+          const window = this._windowFor(this._activeGroup, this._activeAction);
           if (times.every(t => t > 0) && Math.max.apply(null, times) - Math.min.apply(null, times) <= window) {
             const ps = POINTS.filter(x => required.indexOf(x.id) >= 0);
             const boxes = ps.map(x => this._pointPos(x, lm)).filter(Boolean);
@@ -774,7 +945,7 @@
         const group = GROUPS[this._activeGroup];
         const cyc = this._cycle;
         const fade = (!cyc || cyc.phase === 'shown') ? 1
-          : cyc.phase === 'fading' ? clamp(1 - (this._now - cyc.start) / FADE_SEC, 0, 1)
+          : cyc.phase === 'fading' ? clamp(1 - (this._now - cyc.start) / this._cycleTiming(this._activeAction).fade, 0, 1)
           : 0;
         if (fade > 0.01) {
           const t = this._now;

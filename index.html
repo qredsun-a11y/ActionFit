@@ -18,7 +18,71 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>神州行 · 体感大冒险</title>
-  <link rel="stylesheet" href="css/style.css?v=20261227b" />
+  <link rel="stylesheet" href="css/style.css?v=20261228v" />
+  <!-- 样式自愈：Android Chrome 偶发 CSS 请求被取消，产生 opaque 空样式表；重建 link 恢复 -->
+  <script>
+  (function(){
+    var link = document.currentScript && document.currentScript.previousElementSibling;
+    if (!link || link.tagName !== 'LINK') link = document.querySelector('link[rel="stylesheet"][href*="style.css"]');
+    if (!link) return;
+    var baseHref = link.getAttribute('href');
+    link.setAttribute('data-mf-style', 'main');
+    window.__styleHealed = false;
+    window.__styleHealAttempts = 0;
+    window.__styleHealOk = false;
+    var MAX = 2, exhausted = false;
+    function healthy(){
+      var el = document.getElementById('screen-home');
+      if (!el) return false;
+      if (getComputedStyle(el).position !== 'fixed') return false;
+      // computed style 是主判据；cssRules 抛 SecurityError 表示 opaque 但样式已生效，不误判
+      for (var i = 0; i < document.styleSheets.length; i++) {
+        try { if (document.styleSheets[i].cssRules && document.styleSheets[i].cssRules.length > 0) return true; }
+        catch (e) { return true; }
+      }
+      return true;
+    }
+    function heal(){
+      if (exhausted || window.__styleHealAttempts >= MAX) {
+        exhausted = true;
+        console.warn('[style-heal] 已达最大重试 ' + MAX + ' 次，样式仍未生效');
+        return;
+      }
+      window.__styleHealAttempts++;
+      window.__styleHealed = true;
+      var n = window.__styleHealAttempts;
+      console.warn('[style-heal] 样式未生效，重建 stylesheet 第 ' + n + '/' + MAX + ' 次');
+      var next = document.createElement('link');
+      next.rel = 'stylesheet';
+      next.setAttribute('data-mf-style', 'main');
+      next.href = baseHref + (baseHref.indexOf('?') >= 0 ? '&' : '?') + '_heal=' + Date.now() + '_' + n;
+      next.onerror = function(){ console.warn('[style-heal] 重建 link 加载失败 #' + n); setTimeout(check, 300); };
+      next.onload = function(){
+        if (healthy()) window.__styleHealOk = true;
+        else { console.warn('[style-heal] 重建后复核仍未生效 #' + n); setTimeout(check, 150); }
+      };
+      var cur = document.querySelector('link[data-mf-style="main"]');
+      if (cur && cur.parentNode) cur.parentNode.replaceChild(next, cur);
+      else document.head.appendChild(next);
+      link = next;
+    }
+    function check(){
+      if (healthy()) { if (window.__styleHealed) window.__styleHealOk = true; return true; }
+      heal();
+      return false;
+    }
+    link.onerror = function(){ console.warn('[style-heal] 原始 stylesheet 加载失败'); heal(); };
+    window.addEventListener('load', check);
+    setTimeout(check, 400);
+    document.addEventListener('visibilitychange', function(){ if (!document.hidden) check(); });
+    // 兜底看门狗：仅在当前样式未生效时轮询，一旦恢复或重试耗尽立即停止（零常驻开销）
+    var watchdog = setInterval(function(){
+      if (healthy()) { clearInterval(watchdog); if (window.__styleHealed) window.__styleHealOk = true; return; }
+      heal();
+      if (exhausted) clearInterval(watchdog);
+    }, 1000);
+  })();
+  </script>
   <!-- MediaPipe Pose (CDN) -->
   <!-- MediaPipe 全部本地自托管（jsdelivr 在国内间歇性阻断，模型大文件超时导致姿态识别完全失效） -->
   <script src="vendor/mediapipe/camera_utils/camera_utils.js"></script>
@@ -59,7 +123,7 @@
       </div>
 
       <div class="tips">
-        <p>📷 首次使用请允许浏览器访问摄像头</p>
+        <p>📷 允许摄像头 · 🧍 站 1.5~2 米全身入镜</p>
         <p>🧍 请站在摄像头前方 1.5~2 米，保证全身入镜</p>
         <p>🎯 难度由动作切换频率与运动强度决定，挑战四季神州</p>
       </div>
@@ -95,8 +159,9 @@
   <!-- ============ 神州闯关地图 ============ -->
   <section id="screen-map" class="screen">
     <div class="header-bar">
-      <button class="btn-back" data-back="home">← 返回首页</button>
+      <button class="btn-back" data-back="home">← 返回</button>
       <h2>🗺️ 神州闯关地图</h2>
+      <button type="button" class="btn-stations" id="btn-stations" aria-label="选择站点" aria-expanded="false" title="选择站点">☰</button>
       <div class="journey-progress" id="journey-progress">
         <span class="jp-star">⭐</span>
         <span class="jp-text" id="map-progress">0 / 10 站</span>
@@ -126,21 +191,27 @@
       <div class="map-tooltip hidden" id="map-tooltip"></div>
     </div>
 
-    <!-- 关卡快捷列表：不依赖在地图上找小圆点 -->
-    <div class="map-levels-wrap">
-      <div class="map-levels-title">📍 全部站点 <span>· 点击站点卡片直接进入</span></div>
+    <!-- 站点面板：header ☰ 唤出的全屏二级面板（收起态 display:none，不拦截地图命中） -->
+    <div class="map-levels-wrap" id="stations-panel">
+      <div class="stations-head">
+        <h3>📍 选择站点</h3>
+        <button type="button" class="btn-stations-close" id="btn-stations-close" aria-label="关闭站点面板">✕ 关闭</button>
+      </div>
+      <div class="map-levels-title">已解锁站点可直接进入</div>
       <div class="map-levels" id="map-levels"></div>
     </div>
 
     <!-- 当前关卡主卡片：最强行动入口 -->
     <div class="map-action" id="map-action">
-      <div class="ma-badge" id="ma-step">第 1 站</div>
       <div class="ma-info">
         <div class="ma-emoji" id="ma-emoji">🌴</div>
         <div class="ma-text">
           <div class="ma-label"><span class="ma-label-full">🎯 下一站 · 准备出发</span><span class="ma-label-short">🎯 下一站</span></div>
           <div class="ma-name" id="ma-name">海南椰林·仲夏</div>
-          <div class="ma-meta" id="ma-meta">仲夏 · 入门 · 65秒</div>
+          <div class="ma-meta-line">
+            <div class="ma-badge" id="ma-step">第 1 站</div>
+            <div class="ma-meta" id="ma-meta">仲夏 · 入门 · 65秒</div>
+          </div>
         </div>
       </div>
       <button class="ma-start" id="ma-start">开始闯关 →</button>
@@ -163,8 +234,10 @@
           </div>
         </div>
         <div class="mc-body">
-          <div class="mc-subtitle">📋 任务序列</div>
+          <div class="mc-subtitle">📋 动作序列</div>
           <div class="mc-timeline" id="mc-timeline"></div>
+          <div class="mc-preview" id="mc-preview"></div>
+          <div class="mc-actions-grid" id="mc-actions-grid"></div>
           <div class="mc-desc" id="mc-desc"></div>
         </div>
         <button class="mc-start-btn" id="mc-start-btn">🎯 开始闯关</button>
@@ -177,35 +250,38 @@
         </div>
         <div class="cal-header">
           <div class="cal-title">📷 骨架校准</div>
-          <div class="cal-sub">请让摄像头看到你的全身，站在 1.5~2 米外</div>
+          <div class="cal-sub">全身入镜，站 1.5~2 米外</div>
         </div>
 
-        <div class="cal-preview">
-          <canvas id="cal-skeleton-canvas"></canvas>
-          <video id="cal-video" autoplay playsinline muted></video>
-          <!-- 参考人物轮廓（灰色剪影，让用户对照站位） -->
-          <div class="cal-silhouette">
-            <div class="sil-body"></div>
-            <div class="sil-head"></div>
-            <div class="sil-leg sil-leg-l"></div>
-            <div class="sil-leg sil-leg-r"></div>
-            <div class="sil-arm sil-arm-l"></div>
-            <div class="sil-arm sil-arm-r"></div>
-          </div>
-          <div class="cal-status" id="cal-status">
-            <div class="cal-status-dot" id="cal-dot"></div>
-            <span id="cal-text">正在启动摄像头…</span>
-          </div>
+        <div class="cal-status" id="cal-status" aria-live="polite">
+          <div class="cal-status-dot" id="cal-dot"></div>
+          <span id="cal-text">正在启动摄像头…</span>
         </div>
 
-        <div class="cal-metrics">
-          <div class="cal-metric">
-            <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-body"></div></div>
-            <div class="cal-label">全身可见度</div>
+        <div class="cal-main">
+          <div class="cal-preview">
+            <canvas id="cal-skeleton-canvas"></canvas>
+            <video id="cal-video" autoplay playsinline muted></video>
+            <!-- 参考人物轮廓（灰色剪影，让用户对照站位） -->
+            <div class="cal-silhouette">
+              <div class="sil-body"></div>
+              <div class="sil-head"></div>
+              <div class="sil-leg sil-leg-l"></div>
+              <div class="sil-leg sil-leg-r"></div>
+              <div class="sil-arm sil-arm-l"></div>
+              <div class="sil-arm sil-arm-r"></div>
+            </div>
           </div>
-          <div class="cal-metric">
-            <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-pos"></div></div>
-            <div class="cal-label">站位准确度</div>
+          <div class="cal-metrics">
+            <div class="cal-metric">
+              <div class="cal-label">全身可见度</div>
+              <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-body"></div></div>
+            </div>
+            <div class="cal-metric">
+              <div class="cal-label">站位准确度</div>
+              <div class="cal-bar"><div class="cal-bar-fill" id="cal-bar-pos"></div></div>
+            </div>
+            <div class="cal-hint">约 8 秒后可跳过</div>
           </div>
         </div>
 
@@ -227,13 +303,13 @@
           <div class="hud-combo" id="hud-combo"><span>🔥</span><b id="hud-combo-num">0</b><small>连击</small></div>
         </div>
         <div class="hud-right">
-          <span class="hud-item">得分：<b class="hud-score" id="hud-score">0</b></span>
-          <button type="button" class="audio-toggle" id="btn-bgm" data-audio="bgm" aria-label="背景音乐开关" aria-pressed="true" title="背景音乐：开（点击关闭）">🎵</button>
-          <button type="button" class="audio-toggle" id="btn-sfx" data-audio="sfx" aria-label="奖励音效开关" aria-pressed="true" title="奖励音效：开（点击关闭）">🔔</button>
-          <button class="btn-skeleton" id="btn-skeleton-toggle" aria-pressed="false" title="显示/隐藏真人 33 骨架点">骨架：关</button>
-          <button class="btn-quit" id="btn-quit">退出</button>
+          <span class="hud-item"><span class="hud-score-prefix">得分：</span><b class="hud-score" id="hud-score">0</b></span>
+          <button type="button" class="btn-settings" id="btn-settings" aria-label="打开设置" aria-expanded="false" title="设置">⚙</button>
         </div>
       </div>
+
+      <!-- 当前识别到的动作提示（贴 HUD 下沿，远离 y=18%~85% 判定区） -->
+      <div class="action-indicator" id="action-indicator">检测中…</div>
 
       <div class="stage">
         <!-- 镜像真人画面（保留） -->
@@ -242,16 +318,35 @@
         <canvas id="pose-canvas"></canvas>
         <!-- 纯真人骨架奖励区域 + 暖金光点散花层 -->
         <canvas id="reward-canvas"></canvas>
-        <!-- 当前识别到的动作提示 -->
-        <div class="action-indicator" id="action-indicator">检测中…</div>
-        <!-- 换段时的大字动作提示（中央弹出） -->
+        <!-- 换段时的大字动作提示（顶部弹出） -->
         <div class="action-flash" id="action-flash"></div>
+        <!-- 命中飘字反馈 -->
+        <div class="hit-pop" id="hit-pop"></div>
       </div>
 
-      <div class="action-goals" id="action-goals"></div>
-      <div class="task-list" id="task-list"></div>
-      <!-- 命中飘字反馈 -->
-      <div class="hit-pop" id="hit-pop"></div>
+      <!-- 骨架靠近左右两侧时的居中提醒（底部状态轨上方，不遮挡判定区） -->
+      <div class="center-hint" id="center-hint" aria-live="polite"></div>
+
+      <div class="status-rail" id="status-rail">
+        <div class="task-list" id="task-list"></div>
+      </div>
+
+      <!-- ⚙ 设置面板：音频/骨架/退出 + 动作覆盖详情（保留全部原按钮 id） -->
+      <div class="settings-backdrop" id="settings-backdrop"></div>
+      <div class="settings-sheet" id="settings-sheet" role="dialog" aria-label="游戏设置" aria-modal="true">
+        <div class="settings-head">
+          <div class="settings-title">⚙ 游戏设置 <span class="settings-paused">已暂停</span></div>
+          <button type="button" class="btn-settings-close" id="btn-settings-close" aria-label="关闭设置">✕ 关闭</button>
+        </div>
+        <div class="settings-buttons">
+          <button type="button" class="audio-toggle audio-toggle-wide" id="btn-bgm" data-audio="bgm" aria-label="背景音乐开关" aria-pressed="true" title="背景音乐：开（点击关闭）">🎵 音乐</button>
+          <button type="button" class="audio-toggle audio-toggle-wide" id="btn-sfx" data-audio="sfx" aria-label="奖励音效开关" aria-pressed="true" title="奖励音效：开（点击关闭）">🔔 音效</button>
+          <button class="btn-skeleton" id="btn-skeleton-toggle" aria-pressed="false" title="显示/隐藏真人 33 骨架点">骨架：关</button>
+          <button class="btn-quit" id="btn-quit">退出关卡</button>
+        </div>
+        <div class="settings-goals-title">本关动作覆盖</div>
+        <div class="action-goals" id="action-goals"></div>
+      </div>
     </div>
   </section>
 
@@ -303,9 +398,9 @@
   <script src="js/storage.js"></script>
   <script src="js/china-map.js"></script>
   <script src="js/actions.js"></script>
-  <script src="js/audio.js?v=20261227c"></script>
-  <script src="js/voice.js?v=20261225a"></script>
-  <script src="js/reward-points.js?v=20261226d"></script>
+  <script src="js/audio.js?v=20261228v"></script>
+  <script src="js/voice.js?v=20261228v"></script>
+  <script src="js/reward-points.js?v=20261228v"></script>
   <script src="js/levels.js?v=20261223b"></script>
   <!-- 主角锁定层（A 兜底 + B 多人共用），必须在 pose.js 之前 -->
   <script src="js/player-lock.js?v=20261227a"></script>
@@ -315,7 +410,7 @@
   <script src="js/tasks-pose-bridge.js?v=20261227a"></script>
   <!-- B 方案多人适配器（依赖 pose.js 导出的 ActionDetector） -->
   <script src="js/tasks-pose-adapter.js?v=20261224j"></script>
-  <script src="js/game.js?v=20261227b"></script>
-  <script src="js/main.js?v=20261227c"></script>
+  <script src="js/game.js?v=20261228v"></script>
+  <script src="js/main.js?v=20261228v"></script>
 </body>
 </html>

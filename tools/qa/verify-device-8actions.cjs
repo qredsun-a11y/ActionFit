@@ -23,7 +23,7 @@ const { execFileSync } = require('child_process');
 const WebSocket = require('ws');
 
 const PORT = 19222;
-const VER = '20261224m';
+const VER = '20261228v';
 const OUT_DIR = path.join(__dirname, 'screen-captures');
 const OUT_PNG = path.join(OUT_DIR, 'device-8actions-rewards.png');
 const OUT_JSON = path.join(OUT_DIR, 'device-8actions-rewards.json');
@@ -44,6 +44,10 @@ const SEC = (() => {
   const m = process.argv.find(a => /^--sec=/.test(a));
   return m ? Math.max(4, parseFloat(m.split('=')[1])) : 8;
 })();
+const ONLY = (() => {
+  const m = process.argv.find(a => /^--only=/.test(a));
+  return m ? m.split('=')[1].split(',').map(s => s.trim()).filter(Boolean) : null;
+})();
 
 const ACTIONS = [
   { id: 'walk',       tip: '1/8 原地走：左右脚交替抬起，踩脚下两个罗盘' },
@@ -55,6 +59,11 @@ const ACTIONS = [
   { id: 'rightraise', tip: '7/8 右臂竖直上举过头顶（不要前划、不要侧平举），碰右上罗盘并保持 2 秒' },
   { id: 'bothraise',  tip: '8/8 双臂同时竖直上举过头顶，双手碰上方两个罗盘' },
 ];
+if (ONLY) {
+  const picked = ACTIONS.filter(a => ONLY.includes(a.id));
+  if (!picked.length) throw new Error('--only 无匹配动作: ' + ONLY.join(','));
+  ACTIONS.splice(0, ACTIONS.length, ...picked);
+}
 
 function listTargets() {
   return new Promise((resolve, reject) => {
@@ -100,22 +109,23 @@ async function connect() {
   await c.send('Page.enable');
   await c.send('Network.enable');
   try { await c.send('Network.setCacheDisabled', { cacheDisabled: false }); } catch (e) {}
-  try { await c.send('Browser.grantPermissions', { permissions: [{ name: 'camera' }], origin: 'https://192.168.101.10:8443' }); } catch (e) {}
+  try { await c.send('Browser.grantPermissions', { permissions: [{ name: 'camera' }, { name: 'videoCapture' }], origin: new URL(c.url).origin }); } catch (e) {}
 
+  const origin = new URL(c.url).origin;
   const checkExpr = `(function(){
     var sc = [].filter.call(document.scripts||[], function(s){return /reward-points\\.js/.test(s.src||'');})[0];
-    var ag = [].filter.call(document.scripts||[], function(s){return /avatar-glb\\.js/.test(s.src||'');})[0];
     var vc = [].filter.call(document.scripts||[], function(s){return /voice\\.js/.test(s.src||'');})[0];
+    var gc = [].filter.call(document.scripts||[], function(s){return /game\\.js/.test(s.src||'');})[0];
     var cssOk = false;
     for (var k=0;k<document.styleSheets.length;k++) { try { if (document.styleSheets[k].cssRules.length>0) cssOk=true; } catch(e){} }
-    return !!(window.MF && MF.App && MF.RewardPoints && sc && /${VER}/.test(sc.src)
-      && ag && /20261224n/.test(ag.src) && vc && /20261224o/.test(vc.src) && cssOk);
+    return !!(window.MF && MF.App && MF.RewardPoints && sc && vc && gc
+      && /${VER}/.test(sc.src) && /${VER}/.test(vc.src) && /${VER}/.test(gc.src) && cssOk);
   })()`;
   let ready = false;
   try { ready = await c.ev(checkExpr); } catch (e) {}
   if (!ready) {
     console.log('[..] 页面版本或 CSS 未就绪，reload 一次…');
-    await c.send('Page.navigate', { url: 'https://192.168.101.10:8443/?v=20261224m' + Date.now() });
+    await c.send('Page.navigate', { url: origin + '/?v=' + VER + '&v8=' + Date.now() });
     for (let i = 0; i < 24; i++) {
       await sleep(500);
       try { ready = await c.ev(checkExpr); } catch (e) {}
@@ -125,27 +135,40 @@ async function connect() {
   }
   console.log('[ok] 版本 ' + VER + ' + 样式表就绪');
 
-  // 确认已校准且 3D 角色就绪；冻结时间线，不碰 _startLevel
+  // 确认已校准且奖励画布就绪；冻结时间线，不碰 _startLevel
+  // 注：当前产品版本已移除 3D 角色（GLBAvatar），仅当模块存在时才校验其就绪状态
   let st = null;
   for (let i = 0; i < 40; i++) {
     st = JSON.parse(await c.ev(`(function(){
       var a=window.MF&&MF.App, p=a&&a.pose, g=window.MF&&MF.GLBAvatar;
+      var rc=document.getElementById('reward-canvas');
       return JSON.stringify({running:!!(p&&p.running), lm:p&&p.lastLandmarks?p.lastLandmarks.length:0,
-        ready:!!(g&&g.isReady&&g.isReady()), vis:!!(g&&g._visible), state:a&&a.game?a.game.state:null});
+        glb:!!g, ready:!!(g&&g.isReady&&g.isReady()), vis:!!(g&&g._visible),
+        rcActive:!!(rc&&rc.classList.contains('active')), state:a&&a.game?a.game.state:null});
     })()`));
+    const poseOk = st.running && st.lm === 33;
+    const avatarOk = !st.glb || (st.ready && st.vis);
+    const rcOk = st.rcActive;
     if (st.state === 'playing') {
       await c.ev("(function(){ if(MF.App.game) MF.App.game.state='idle'; return true; })()");
       st.state = 'idle';
       console.log('[ok] 已冻结关卡时间线');
     }
-    if (st.running && st.lm === 33 && st.ready && st.vis) break;
-    if (i % 4 === 0) console.log('[..] 等待真人 33 点骨架 / 3D 角色:', JSON.stringify(st));
+    if (poseOk && avatarOk && rcOk) break;
+    // 若前序 QA 脚本把时间线冻结在 idle 并移除了 active，这里在真人骨架就绪后
+    // 主动恢复调试画布常显（__V8_SET 本来也会强制 active），避免误判「画布未就绪」
+    if (poseOk && avatarOk && !rcOk) {
+      await c.ev("(function(){var rc=document.getElementById('reward-canvas');if(rc){rc.classList.add('active');rc.style.display='block';}return true;})()");
+      st.rcActive = true;
+      break;
+    }
+    if (i % 4 === 0) console.log('[..] 等待真人 33 点骨架 / 奖励画布:', JSON.stringify(st));
     await sleep(500);
   }
-  if (!(st.running && st.lm === 33 && st.ready && st.vis)) {
-    throw new Error('真人骨架或 3D 角色未就绪：' + JSON.stringify(st) + '（本脚本拒绝使用 fixture 冒充）');
+  if (!(st.running && st.lm === 33 && (!st.glb || (st.ready && st.vis)) && st.rcActive)) {
+    throw new Error('真人骨架或奖励画布未就绪：' + JSON.stringify(st) + '（本脚本拒绝使用 fixture 冒充）');
   }
-  console.log('[ok] 真人骨架 33 点 + 3D 角色已就绪:', JSON.stringify(st));
+  console.log('[ok] 真人骨架 33 点 + 奖励画布已就绪:', JSON.stringify(st));
 
   // 解析产品 POINTS / GROUPS，QA 侧不维护副本
   const rpSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'reward-points.js'), 'utf8');
@@ -170,7 +193,7 @@ async function connect() {
     var rp = MF.RewardPoints;
     var V = window.__V8 = {
       action: null, running: false, t0: 0, samples: 0, lmOk: 0, drawCalls: 0,
-      mismatch: 0, expected: 0, inDraw: false, frameDraw: 0,
+      mismatch: 0, extra: 0, expected: 0, inDraw: false, frameDraw: 0,
       hits: [], minDist: 99, bestDist: 99, insideZone: 0, log: [], snap: null, frames: [],
       voiceLog: [], ttsLog: [], ttsStarted: 0, ttsErrors: 0, segTtsStart: 0, segTtsErr: 0,
     };
@@ -188,10 +211,11 @@ async function connect() {
     if (origSynthSpeak) {
       window.__V8_ORIG_SYNTH_SPEAK = origSynthSpeak;
       window.speechSynthesis.speak = function(u){
-        var rec = { text:String(u && u.text || ''), started:false, error:null, ended:false };
+        var rec = { text:String(u && u.text || ''), started:false, error:null, ended:false,
+          callAt:performance.now(), latencyMs:null };
         V.ttsLog.push(rec);
         var pStart = u.onstart, pErr = u.onerror, pEnd = u.onend;
-        u.onstart = function(e){ rec.started=true; V.ttsStarted++; if(pStart)pStart.call(this,e); };
+        u.onstart = function(e){ rec.started=true; rec.latencyMs=+(performance.now()-rec.callAt).toFixed(0); V.ttsStarted++; if(pStart)pStart.call(this,e); };
         u.onerror = function(e){ rec.error=(e&&e.error)||'unknown'; V.ttsErrors++; if(pErr)pErr.call(this,e); };
         u.onend = function(e){ rec.ended=true; if(pEnd)pEnd.call(this,e); };
         return origSynthSpeak.call(this, u);
@@ -211,7 +235,12 @@ async function connect() {
       try { return origRPDraw.apply(this, arguments); }
       finally {
         V.inDraw = false; V.drawCalls += V.frameDraw;
-        if (V.frameDraw !== V.expected) V.mismatch++;
+        // 散花状态机：命中后 fading→hidden 阶段会少画/不画，属产品预期；
+        // 仅在 shown 阶段核对「恰好绘制当前动作所需点位」，任何时候多画都算异常。
+        var cyc0 = this._cycle;
+        var shown0 = !cyc0 || cyc0.phase === 'shown';
+        if (shown0 && V.frameDraw !== V.expected) V.mismatch++;
+        if (V.frameDraw > V.expected) V.extra++;
       }
     };
     window.__V8_ORIG_DRAW = origDraw;
@@ -244,11 +273,19 @@ async function connect() {
 
     window.__V8_SET = function(action, tip, next){
       V.action = action; V.t0 = performance.now(); V.samples = 0; V.lmOk = 0;
-      V.drawCalls = 0; V.mismatch = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true;
+      V.drawCalls = 0; V.mismatch = 0; V.extra = 0; V.hits = []; V.minDist = 99; V.insideZone = 0; V.running = true;
       V.frames = []; V.voiceLog = [];
       V.segTtsStart = V.ttsStarted; V.segTtsErr = V.ttsErrors;
       if (MF.App.game) MF.App.game.state = 'idle';   // 冻结时间线，避免看门进入 paused 自带绘制
-      rp.beginPhase(action, 60, 0.133);
+      var lm0 = MF.App && MF.App.pose && MF.App.pose.lastLandmarks;
+      var torsoH = 0.133;
+      if (lm0 && lm0.length === 33) {
+        var sm = { x:(lm0[11].x+lm0[12].x)/2, y:(lm0[11].y+lm0[12].y)/2 };
+        var hm = { x:(lm0[23].x+lm0[24].x)/2, y:(lm0[23].y+lm0[24].y)/2 };
+        var th0 = Math.hypot(sm.x-hm.x, sm.y-hm.y);
+        if (th0 > 0.05) torsoH = th0;
+      } else if (rp._bodyH) torsoH = rp._bodyH;
+      rp.beginPhase(action, 60, torsoH);
       V.expected = (window.__QA_GROUPS[rp._activeGroup]||[]).length;
       var rc = document.getElementById('reward-canvas');
       if (rc) { rc.classList.add('active'); rc.style.display = 'block'; }
@@ -256,13 +293,13 @@ async function connect() {
       var name = (MF.Actions && MF.Actions.label(action)) || action;
       var say = (MF.Actions && MF.Actions.say(action)) || name;
       var guide = String(tip || '').replace(/^\\d\\/8\\s*/, '');
-      var voiceText = '请做：' + say + '。' + guide;
+      var voiceText = say;
       if (a) a.textContent = '调试 · ' + name + '（' + action + '）';
       if (t) t.textContent = '请做：' + name + ' — ' + guide
         + (next ? '   ｜ 下一：' + ((MF.Actions && MF.Actions.full(next)) || next) : '');
-      // ★ 语音提示：动作名 + 要领。真实手势已在循环前解锁；本段内不再额外 cancel()，
-      //   避免 Android Chrome 连续 cancel 吞掉紧随其后的 speak（voice.js 内已做 350ms 节流）。
-      if (MF.Voice && MF.Voice.isSupported && MF.Voice.isSupported()) {
+      // ★ 语音提示：短句口令抢占（与产品 voice.js 优化一致），要领留在屏幕大字，
+      //   避免长句排队造成「奖励区域出来了语音还没响」。
+      if (MF.Voice && MF.Voice.speak) {
         MF.Voice.speak(voiceText, { priority: 'high', rate: 1.0 });
       } else if (window.speechSynthesis) {
         try {
@@ -276,13 +313,14 @@ async function connect() {
     };
     window.__V8_SNAP = function(){
       return JSON.stringify({ samples:V.samples, lmOk:V.lmOk, drawCalls:V.drawCalls,
-        mismatch:V.mismatch, expected:V.expected,
+        mismatch:V.mismatch, extra:V.extra, expected:V.expected,
         hits:V.hits.length, minDist:+V.minDist.toFixed(3), insideZone:V.insideZone,
         required:(window.__QA_GROUPS[rp._activeGroup]||[]).length,
         activeGroup:rp._activeGroup });
     };
     window.__V8_STOP = function(){
       V.running = false;
+      if (window.__v8Timer) { clearInterval(window.__v8Timer); window.__v8Timer = null; }
       var box = document.getElementById('v8-debug-bar'); if (box) box.remove();
       rp._drawCompassArray = window.__V8_ORIG_DRAW;
       rp.draw = window.__V8_ORIG_RPDRAW;
@@ -304,7 +342,13 @@ async function connect() {
       var rc = document.getElementById('reward-canvas');
       if (!lm || lm.length !== 33) return;
       V.samples++; V.lmOk++;
-      if (!rp._activeGroup) { rp.beginPhase(V.action, 60, 0.133); V.expected = (window.__QA_GROUPS[rp._activeGroup]||[]).length; }
+      if (!rp._activeGroup) {
+        var sm0 = { x:(lm[11].x+lm[12].x)/2, y:(lm[11].y+lm[12].y)/2 };
+        var hm0 = { x:(lm[23].x+lm[24].x)/2, y:(lm[23].y+lm[24].y)/2 };
+        var th0 = Math.hypot(sm0.x-hm0.x, sm0.y-hm0.y);
+        rp.beginPhase(V.action, 60, th0 > 0.05 ? th0 : (rp._bodyH || 0.133));
+        V.expected = (window.__QA_GROUPS[rp._activeGroup]||[]).length;
+      }
       rp.update(lm, V.action, 0.05);
       var stage = document.querySelector('.stage');
       var dw = rc ? (stage ? stage.clientWidth : rc.clientWidth) : 0;
@@ -319,10 +363,10 @@ async function connect() {
       var best = 99;
       (window.__QA_POINTS||[]).forEach(function(pt){
         if (group.indexOf(pt.id) < 0) return;
-        var pos = rp._pointPos(pt, lm), j = rp._midJoint(lm, pt.joint, pt);
+        var pos = rp._pointPos(pt, lm), j = rp._joint(pt.joint, lm);
         if (!pos || !j) return;
-        var s = pos.s || 1;
-        var d = Math.hypot((j.x-pos.x)/(pt.rx*s), (j.y-pos.y)/(pt.ry*s));
+        // 与产品 rp._inside 完全同源：判定命中记 0，否则按椭圆归一距度量接近程度
+        var d = rp._inside(pt, lm) ? 0 : Math.hypot((j.x-pos.x)/pos.rx, (j.y-pos.y)/pos.ry);
         if (d < best) best = d;
       });
       if (best < V.minDist) V.minDist = best;
@@ -382,14 +426,14 @@ async function connect() {
       if (y.snap.hits !== x.snap.hits) return y.snap.hits - x.snap.hits;
       return x.snap.minDist - y.snap.minDist;
     })[0];
-    const onlyActive = final.expected > 0 && final.mismatch === 0 && final.drawCalls === final.expected * final.samples;
+    const onlyActive = final.expected > 0 && final.mismatch === 0 && final.extra === 0;
     const humanOk = final.lmOk / Math.max(final.samples, 1) >= 0.8;
     const rec = {
       action: a.id, tip: a.tip, activeGroup: final.activeGroup, required: final.expected,
       samples: final.samples, lmOk: final.lmOk, humanOk,
       hitCount: hits.length, hits, minDist: final.minDist,
       insideZoneRatio: +(final.insideZone / Math.max(final.samples, 1)).toFixed(2),
-      drawCalls: final.drawCalls, mismatch: final.mismatch, onlyActive,
+      drawCalls: final.drawCalls, mismatch: final.mismatch, extra: final.extra, onlyActive,
       bestShot: best, allShots: shots.map(s => s.snap), frames,
       voiceLog, voiceCalls: voiceLog.length,
       ttsStarted: segTts.started - segTts.segStart,
@@ -409,6 +453,7 @@ async function connect() {
       ttsUnlocked: !!(MF.Voice && MF.Voice._ttsUnlocked), ttsError: MF.Voice && MF.Voice._ttsError,
       ttsStarted: window.__V8 ? window.__V8.ttsStarted : 0,
       ttsErrors: window.__V8 ? window.__V8.ttsErrors : 0,
+      ttsLatencies: window.__V8 ? window.__V8.ttsLog.filter(function(x){return x.latencyMs!=null;}).map(function(x){return x.latencyMs;}) : [],
       ttsLog: window.__V8 ? window.__V8.ttsLog : []
     });
   })()`));
@@ -417,13 +462,13 @@ async function connect() {
   console.log('[voice]', JSON.stringify(voiceMeta));
 
   // 生成 8 格拼图
-  const montTitle = 'Android 真机 · ' + (voiceMeta.glbGender === 'male' ? '男性' : '女性')
-    + '模型 · 语音+文字提示 · 八动作真人验证';
+  const montTitle = 'Android 真机 · 真人骨架 · 语音+文字提示 · 八动作真人验证';
   const mont = await c.ev(`(async function(){
     var DATA = ${JSON.stringify(results.map(r => ({ png: 'data:image/png;base64,' + r.bestShot.png,
       label: r.action + ' · 命中 ' + r.hitCount + ' · 距离 ' + r.minDist + (r.humanOk ? '' : ' · 骨架不足') })))};
     var IMGS=[]; for(var i=0;i<DATA.length;i++) IMGS.push(await createImageBitmap(await (await fetch(DATA[i].png)).blob()));
-    var TW=235, TH=Math.round(IMGS[0].height*TW/IMGS[0].width), PAD=10, LBL=34, HDR=54, COLS=4, ROWS=2;
+    var TW=235, TH=Math.round(IMGS[0].height*TW/IMGS[0].width), PAD=10, LBL=34, HDR=54,
+        COLS=Math.min(4, IMGS.length), ROWS=Math.ceil(IMGS.length/COLS);
     var c=document.createElement('canvas'); c.width=PAD+COLS*(TW+PAD); c.height=HDR+ROWS*(TH+LBL+PAD);
     var g=c.getContext('2d'); g.fillStyle='#0f172a'; g.fillRect(0,0,c.width,c.height);
     g.fillStyle='#f8fafc'; g.font='bold 20px system-ui'; g.textAlign='left';
@@ -445,7 +490,11 @@ async function connect() {
     voiceTotalCalls: results.reduce((s, r) => s + r.voiceCalls, 0),
     voiceRealSpoken: results.reduce((s, r) => s + r.ttsStarted, 0),
     voiceErrors: results.reduce((s, r) => s + r.ttsErrors, 0),
-    voiceOk: results.every(r => r.ttsStarted > 0 && r.ttsErrors === 0),
+    voiceUnexpectedErrors: voiceMeta.ttsLog.filter(x => x.error && x.error !== 'interrupted').length,
+    voiceOk: results.every(r => r.ttsStarted > 0)
+      && voiceMeta.ttsLog.every(x => !x.error || x.error === 'interrupted'),
+    voiceAvgLatencyMs: voiceMeta.ttsLatencies.length
+      ? Math.round(voiceMeta.ttsLatencies.reduce((a, b) => a + b, 0) / voiceMeta.ttsLatencies.length) : null,
     human: results.every(r => r.humanOk),
     onlyActive: results.every(r => r.onlyActive),
     allHit: results.every(r => r.hitCount > 0),
@@ -463,9 +512,14 @@ async function connect() {
     'onlyActive', r.onlyActive ? 'OK' : 'FAIL'));
   console.log('真人:', summary.human, '仅当前动作点位:', summary.onlyActive, '全动作命中:', summary.allHit);
   console.log('零命中动作:', summary.zeroHitActions.length ? summary.zeroHitActions.join(', ') : '无');
-  console.log('模型:', voiceMeta.glbGender, '语音调用:', summary.voiceTotalCalls, '次 · 实际发声:', summary.voiceRealSpoken,
-    '次 · onerror:', summary.voiceErrors, '次 / 中文语音', voiceMeta.zhVoices.length, '个 · 语音OK:', summary.voiceOk);
-  if (summary.voiceErrors > 0) console.log('[voice-errors]', JSON.stringify(voiceMeta.ttsLog.filter(x => x.error)));
+  const interrupted = voiceMeta.ttsLog.filter(x => x.error === 'interrupted').length;
+  console.log('语音调用:', summary.voiceTotalCalls, '次 · 实际发声:', summary.voiceRealSpoken,
+    '次 · 预期抢占 interrupted:', interrupted, '次 · 异常 onerror:', summary.voiceUnexpectedErrors,
+    '次 / 中文语音', voiceMeta.zhVoices.length, '个 · 语音OK:', summary.voiceOk,
+    '· 平均发声延迟:', summary.voiceAvgLatencyMs == null ? 'N/A' : summary.voiceAvgLatencyMs + 'ms');
+  if (summary.voiceUnexpectedErrors > 0) {
+    console.log('[voice-errors]', JSON.stringify(voiceMeta.ttsLog.filter(x => x.error && x.error !== 'interrupted')));
+  }
   console.log(summary.allGreen ? '✅ 8/8 ALL GREEN' : '⚠️ 存在未通过项（详见 JSON）');
   console.log('[png]', OUT_PNG);
   console.log('[json]', OUT_JSON);
